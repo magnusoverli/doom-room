@@ -16,7 +16,7 @@
 
 ## [2.1.10] — 2026-11-13
 
-- Reduce online/Tailscale Funnel traffic by compressing live room, spectrum and playlist updates, flushing every event immediately. A local fixture used about 90% fewer spectrum bytes and 91% fewer bytes for a large playlist snapshot, with identical event contents and visual timing.
+- Reduce online/Tailscale Funnel traffic by compressing live room, spectrum and playlist updates, flushing every event immediately.
 - Keep verified Opus available when an unrelated codec probe fails. Use current Sendspin format renegotiation while preserving player state, software decoding and compatible codec fallbacks.
 - Accept the full four-second online audio buffer in diagnostics. Report each receiver's negotiated codec, offered formats, fallback reason, Music Assistant format override and measured transfer rates, separating connection startup from the later rolling window.
 
@@ -35,7 +35,7 @@
 
 ## [2.1.7] — 2026-11-13
 
-- Keep phones responsive with long playlists: updates no longer make the browser lay out the whole page several times in a row, rows out of view skip layout until they scroll near, and screen resizes (such as the address bar or keyboard moving) are handled once per frame. On a slowed phone profile with 150 songs and 700 in history, closing search and starting a song now take about half as long.
+- Keep phones responsive with long playlists: updates no longer make the browser lay out the whole page several times in a row, rows out of view skip layout until they scroll near, and screen resizes (such as the address bar or keyboard moving) are handled once per frame.
 - Carry the visualizer's spectrum on each screen's existing live connection instead of a second one per tab, and send it only while it is active, so many open tabs no longer use up the browser's connections.
 - Play, pause, resume, seek, reveal and stop no longer write the room to disk (playback is reset on restart anyway), so playback controls do not wait for the storage card.
 
@@ -326,7 +326,7 @@
 
 ## [1.1.17] — 2026-11-08
 
-- Load pages with 60% less JavaScript (47 KB instead of 121 KB compressed). The browser-speaker audio code and its format checks load in the background after the page is shown; Settings and the QR-code encoder load only on the pages that use them, and the host desk prefetches Settings.
+- Load the browser-speaker audio code and its format checks in the background after the page is shown. Settings and the QR-code encoder load only on the pages that use them, and the host desk prefetches Settings.
 - Online pages skip the separate invitation session check when the page shows the invitation cookie is valid, saving one round trip on every load.
 - Participant and join pages open their live connection once, after membership is known, instead of opening and replacing streams. Room pages no longer open the public listening-order feed while waiting for their own first view.
 - Share artist searches, album lists and track lists between everyone for five minutes, and combine identical requests in progress. Playback always reads fresh availability.
@@ -337,7 +337,7 @@
 
 - Load every thumbnail over online invitations. HTTP/2 browsers request a whole page at once; artwork beyond 16 simultaneous images failed and stayed blank. Images now wait for one of four Music Assistant fetches (two resizes for uploaded covers), and a waiting image is dropped when the browser leaves the page.
 - Answer artwork revalidation without reading the image again, after the usual access checks, and keep thumbnails cached for an hour instead of five minutes.
-- Compress JSON responses over 1 KiB, and shorten catalogue references from about 360 to 175 characters. A 60-album artist page drops from about 148 KiB to 32 KiB.
+- Compress JSON responses over 1 KiB and shorten catalogue references.
 - Phones playing room audio over an online invitation request a 1 s start lead and a 1.5–4 s buffer, and cap Music Assistant's 30-second send-ahead at 1.92 MB, so FLAC/PCM bursts no longer flood the Funnel link. Any message from a browser speaker now counts as a heartbeat, so a ping waiting behind queued audio cannot disconnect it.
 - Settings shows the online round trip through Funnel and whether direct (UDP) connections are available.
 

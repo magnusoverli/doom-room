@@ -17,8 +17,6 @@ The test suites cover application behaviour with isolated services and disposabl
 
 Commands are documented in [CONTRIBUTING.md](../CONTRIBUTING.md#verify-a-change). CI results are available in [GitHub Actions](https://github.com/magnusoverli/doom-room/actions). The image-publishing workflow requires the shared application checks and package tests to pass before publishing images.
 
-`npm run bench:validation` compares per-request schema construction, a reused runtime schema and a reused compiled JSON route. It reports median local parser cost over five samples. It is opt-in and has no timing assertion in CI; network, storage and speaker latency are outside its measurement.
-
 ## Installed-system validation
 
 Online invitation tests cover the real HTTP gateway, guest sign-in/private-library access, route isolation, forwarded-header spoofing, secure cookies, stream revocation, stale-result rejection, persistence, and the Tailscale configuration contract with a simulated connector. They do not authenticate a real Tailscale account. Before releasing this feature, complete the guided setup on HA OS, check actual Funnel approval, join over mobile data, move between networks, expire/reauthorize the device, and verify backup/restore and disable/rotation with active guest browsers. Test on both supported architectures; do not equate a mocked reachability check with an installed-system test.

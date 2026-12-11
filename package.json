@@ -20,7 +20,6 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "check:release": "node scripts/check-release.mjs",
     "check:build": "node scripts/check-build.ts",
-    "bench:validation": "tsx scripts/validation-bench.ts",
     "release": "tsx scripts/release.ts",
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "npm run build && playwright test",

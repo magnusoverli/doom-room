@@ -9,7 +9,7 @@ For a bug, use the [issue form](https://github.com/magnusoverli/doom-room/issues
 - `src/`: backend, Music Assistant/HA integrations, persistence, and playback.
 - `web/`: participant, host, settings, and display interfaces.
 - `tests/`: backend/controller tests, synthetic fixtures, and isolated Chromium workflows.
-- `scripts/`: release validation, packaged-app smoke tests, and diagnostic audits.
+- `scripts/`: build and release tooling, packaged-app smoke tests, and a read-only Music Assistant connection check.
 - `config.yaml`, `Dockerfile`, `translations/`: Home Assistant packaging.
 - `docs/`: product, architecture, testing, and maintenance documentation.
 

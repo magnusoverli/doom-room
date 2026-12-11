@@ -35,7 +35,7 @@ Modernization means using applicable capabilities without weakening the applicat
 | Media and browser crypto | Sharp's bounded resize work, metadata allocation limits and disposable media-analysis processes remain in place. Secure pages use Web Crypto; plain-LAN HTTP keeps the audited AES-GCM fallback. Zod has no runtime browser imports here, so switching to Mini would not reduce this browser payload. New image encodings require separate latency and device-compatibility measurements. |
 | Storage and streaming | Existing `AsyncLocalStorage.snapshot()`, composed abort signals, stream pipelines, bounded queues and fsynced atomic stores already use modern platform capabilities. Native SQLite or a different concurrency framework would require a separate migration case, not an automatic replacement. |
 
-Upstream contracts: [Node HTTP signals](https://nodejs.org/docs/latest-v26.x/api/http.html#messagesignal), [Express 5 migration](https://expressjs.com/en/guide/migrating-5.html), [Zod compilation](https://zod.dev/compile) and [Zod 4.6 validation](https://zod.dev/blog/zod-4-6). `tests/modern-http.test.ts` checks compiled/runtime parity, real registered routes, async error propagation, mid-transfer/post-transfer cancellation and independent audio writes. `npm run bench:validation` measures parser cost only; it is not HTTP throughput or a physical-device benchmark.
+Upstream contracts: [Node HTTP signals](https://nodejs.org/docs/latest-v26.x/api/http.html#messagesignal), [Express 5 migration](https://expressjs.com/en/guide/migrating-5.html), [Zod compilation](https://zod.dev/compile) and [Zod 4.6 validation](https://zod.dev/blog/zod-4-6). `tests/modern-http.test.ts` checks compiled/runtime parity, real registered routes, async error propagation, mid-transfer/post-transfer cancellation and independent audio writes.
 
 ## Main boundaries
 
@@ -82,7 +82,7 @@ Handoff uses one `player_queues/transfer` write with the owned source queue and 
 
 An unconfirmed transfer retains both source and target ownership candidates for explicit recovery. Recovery uses direct queue reads and stops only exact, verified owned items, with readback and no automatic restart or transfer retry. A confirmed move is installed in runtime even if saving the destination fails: `destinationSavePending` blocks further setup/routing changes until a speaker refresh durably rewrites that route. This is a runtime save-reconciliation flag, not a persisted playback session; restart still drops ownership and never controls audio automatically. `tests/speaker-transfer.test.ts` uses independent queues and memory stores, including persistence failure injection.
 
-### Music Assistant audit changes
+### Music Assistant catalogue and queue handling
 
 1. **Canonical library responses:** resolution accepts explicit provider mappings while retaining recording/version checks, including older saved choices.
 2. **Stream identity:** playback reads retain `streamdetails.provider` and `item_id`, checked against sources resolved before Play. A playing catalogue item requires stream identity; parked pauses can release it. This verifies MA's reported source, not physical audio.
