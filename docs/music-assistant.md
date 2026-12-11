@@ -4,7 +4,7 @@ Doom Room uses Music Assistant for catalogue search, artwork, speaker discovery,
 
 ## Supported API
 
-**Playback supports Music Assistant API schema 65**, including MA 2.10.9. Compatibility is checked by API schema, not a 2.10.8 version ceiling. Core, Supervisor, Music Assistant, and this app have independent version numbers.
+**Playback supports Music Assistant API schema 65**. [Music Assistant 2.10.16](https://github.com/music-assistant/server/blob/2.10.16/music_assistant/constants.py) still declares schema 65. Compatibility is checked by API schema; Core, Supervisor, Music Assistant, and this app have independent version numbers.
 
 Settings reports the installed MA version/schema and distinguishes an unsupported playback API from an offline speaker. Read-only browsing may remain available on other compatible schemas; unsupported playback is blocked before queue changes. Check for an app update when Settings reports incompatibility.
 

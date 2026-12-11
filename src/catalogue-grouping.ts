@@ -104,7 +104,7 @@ function evidenceProfile(item: IdentityMedia): string {
   const external = (media: { external_ids?: [string, string][] }) => ['musicbrainz_artistid', 'musicbrainz_albumid', 'musicbrainz_releasegroupid', 'barcode', 'musicbrainz_recordingid', 'musicbrainz_trackid', 'isrc', 'acoustid']
     .map(type => [...ids(media, type)].sort());
   return JSON.stringify([external(item), item.year ?? null, item.album_type ?? 'unknown', item.artist_type ?? 'unknown',
-    item.metadata?.explicit ?? null, item.disc_number ?? null, item.track_number ?? null,
+    item.metadata?.explicit ?? null, item.disc_number ?? null, item.track_number ?? null, item.duration ?? null,
     item.artists?.map(external), item.album && [external(item.album), item.album.year ?? null]]);
 }
 
@@ -116,7 +116,7 @@ export function presentCatalogueItems<T extends IdentityMedia>(kind: Kind, items
   const order = new Map(items.map((item, index) => [item, index]));
   const buckets = new Map<string, T[][]>();
   for (const group of identities) {
-    const mappedUnion = group.some(item => {
+    const mappedUnion = !browse && group.length === 1 && group.some(item => {
       const sources = new Set(item.provider === 'library' ? [] : [JSON.stringify([item.provider, item.item_id])]);
       for (const mapping of item.provider_mappings ?? []) if (mapping.item_id && (mapping.provider_instance || mapping.provider_domain)) {
         const own = mapping.item_id === item.item_id && (mapping.provider_instance === item.provider || mapping.provider_domain === item.provider);
@@ -131,14 +131,24 @@ export function presentCatalogueItems<T extends IdentityMedia>(kind: Kind, items
     if (!buckets.has(key)) buckets.set(key, []); buckets.get(key)!.push(group);
   }
   const result: CataloguePresentation<T>[] = [];
-  const profiles = new Map(items.map(item => [item, evidenceProfile(browse && kind === 'album' ? { ...item,
-    external_ids: item.external_ids?.filter(([type]) => type !== 'musicbrainz_albumid' && type !== 'barcode') } : item)]));
+  // Most browse buckets contain one release. Only build evidence profiles for
+  // collisions, and reuse them if conflicting rows need a second grouping pass.
+  const profiles = new Map<T, string>();
+  const profileFor = (item: T) => {
+    let profile = profiles.get(item);
+    if (profile === undefined) {
+      profile = evidenceProfile(browse && kind === 'album' ? { ...item,
+        external_ids: item.external_ids?.filter(([type]) => type !== 'musicbrainz_albumid' && type !== 'barcode') } : item);
+      profiles.set(item, profile);
+    }
+    return profile;
+  };
   let comparisons = 0;
   const complete = (groups: T[][]) => {
     if (groups.length < 2) return true;
     // Bucket members share a normalized metadata key. Equal evidence profiles
     // need one comparison, not n², including multi-source library groups.
-    const representatives = [...new Map(groups.flat().map(item => [profiles.get(item)!, item])).values()];
+    const representatives = [...new Map(groups.flat().map(item => [profileFor(item), item])).values()];
     for (let i = 0; i < representatives.length; i++) {
       for (let j = i; j < representatives.length; j++) {
         if (++comparisons > 20_000 || !sameMetadataPresentation(kind, representatives[i]!, representatives[j]!, browse)) return false;
@@ -158,7 +168,7 @@ export function presentCatalogueItems<T extends IdentityMedia>(kind: Kind, items
     // Keep those known identities separate; only equally evidenced unknown matches may share a display row.
     const byProfile = new Map<string, T[][]>();
     for (const group of groups) {
-      const key = JSON.stringify([...new Set(group.map(item => profiles.get(item)))].sort());
+      const key = JSON.stringify([...new Set(group.map(profileFor))].sort());
       if (!byProfile.has(key)) byProfile.set(key, []); byProfile.get(key)!.push(group);
     }
     for (const profile of byProfile.values()) emit(profile);

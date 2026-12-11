@@ -1,16 +1,15 @@
 import { SendspinPlayer, type SendspinPlayerConfig, type SendspinCore, type SendspinDecoder,
-  type AudioScheduler, type DecodedAudioChunk, type StreamFormat, type ClientMessage } from '@sendspin/sendspin-js';
+  type AudioScheduler, type DecodedAudioChunk, type StreamFormat } from '@sendspin/sendspin-js';
 import { AudioPolicy, browserCodecs, lanAudio, type AudioCodec, type AudioHealth, type AudioNetwork } from './audio-policy';
 import { probeCodec, softwareDecoder } from './audio-probe';
 
-/** Instance-scoped extension for @sendspin/sendspin-js 6.0.0. The SDK does not yet
- * expose decoder health or codec changes on SendspinPlayer. Keep all private
+/** Instance-scoped extension for @sendspin/sendspin-js 6.1.0. The SDK does not yet
+ * expose decoder health or changing the hello codec list on SendspinPlayer. Keep all private
  * access here; the contract test pins the version and exercises the real SDK.
  * No monkey-patched prototypes, replaced audio output, or raw encrypted frames. */
 type CoreBridge = Omit<SendspinCore, never> & {
   decoder: SendspinDecoder;
-  protocolHandler: { codecs: AudioCodec[]; lastSentState: string | null; sendStateUpdate(): void };
-  transport: { sendControl(message: ClientMessage, role?: string): void };
+  protocolHandler: { codecs: AudioCodec[]; advertisedFormats: StreamFormat[] | null; sendClientHello(): void };
   _onAudioData?: (chunk: DecodedAudioChunk) => void;
 };
 type Bridge = { core: CoreBridge; scheduler: AudioScheduler };
@@ -29,8 +28,6 @@ export class AutomaticAudioPlayer extends SendspinPlayer {
   private stopped = false;
   private destroyed = false;
   private revision = 0;
-  private advertisedFormats: StreamFormat[] = [];
-  private preferredFormat?: StreamFormat;
   constructor(config: SendspinPlayerConfig, private retry: () => void, capabilities: Capabilities = {
     userAgent: navigator.userAgent, nativeOpus: typeof (globalThis as { AudioDecoder?: unknown }).AudioDecoder !== 'undefined', probe: probeCodec,
   }, network: AudioNetwork = lanAudio) {
@@ -39,21 +36,18 @@ export class AutomaticAudioPlayer extends SendspinPlayer {
     this.bridge = this as unknown as Bridge;
     const { core, scheduler } = this.bridge;
     this.policy = new AudioPolicy(() => this.recover(), ms => this.setMinBufferMs(ms), network);
-    // Observe the actual hello after the SDK's second compatibility filter, and
-    // augment its full state (never send a partial player object). SDK 6 speaks
-    // rc1/player@v1; older wire protocols cannot complete its handshake.
-    const send = core.transport.sendControl.bind(core.transport);
-    core.transport.sendControl = (message, role) => {
-      if (message.type === 'client/hello') {
-        this.advertisedFormats = message.payload['player@v1_support']?.supported_formats ?? [];
-        this.policy.health.advertisedCodecs = [...new Set(this.advertisedFormats.map(format => format.codec as AudioCodec))];
-        if (this.verified.includes('opus') && !this.policy.health.advertisedCodecs.includes('opus')) this.policy.health.opusSupport = 'sdk-excluded';
-        if (this.preferredFormat && !this.advertisedFormats.some(format => this.sameFormat(format, this.preferredFormat!))) this.preferredFormat = undefined;
-      }
-      if (message.type === 'client/state' && message.payload.player && this.preferredFormat) {
-        message = { ...message, payload: { ...message.payload, player: { ...message.payload.player, format: this.preferredFormat } } } as ClientMessage;
-      }
-      send(message, role);
+    // The SDK caches the advertised formats. Keep them stable during a session,
+    // then rebuild them from the remaining verified codecs on the next handshake.
+    const protocol = core.protocolHandler;
+    const hello = protocol.sendClientHello.bind(protocol);
+    protocol.sendClientHello = () => {
+      protocol.advertisedFormats = null;
+      const formats = this.supportedFormats;
+      const preferred = this.preferredFormat;
+      if (preferred && !formats.some(format => this.sameFormat(format, preferred))) this.setPreferredFormat(null);
+      this.policy.health.advertisedCodecs = [...new Set(formats.map(format => format.codec as AudioCodec))];
+      if (this.verified.includes('opus') && !this.policy.health.advertisedCodecs.includes('opus')) this.policy.health.opusSupport = 'sdk-excluded';
+      hello();
     };
     const decode = core.decoder.handleBinaryMessage.bind(core.decoder);
     core.decoder.handleBinaryMessage = async (data, format, generation) => {
@@ -131,9 +125,10 @@ export class AutomaticAudioPlayer extends SendspinPlayer {
     this.verified = this.verified.filter(item => item !== codec);
     if (codec === 'opus') this.policy.health.opusSupport = 'decoder-failed';
     core.protocolHandler.codecs = [...this.verified];
-    const next = this.verified.find(codec => this.advertisedFormats.some(format => format.codec === codec));
-    const formats = this.advertisedFormats.filter(format => format.codec === next);
-    this.preferredFormat = formats.find(format => format.sample_rate === this.currentFormat?.sample_rate) ?? formats[0];
+    const advertised = this.supportedFormats;
+    const next = this.verified.find(codec => advertised.some(format => format.codec === codec));
+    const formats = advertised.filter(format => format.codec === next);
+    const preferred = formats.find(format => format.sample_rate === this.currentFormat?.sample_rate) ?? formats[0];
     this.policy.health.requestedCodec = next; this.policy.health.formatRequest = 'pending';
     // An ignored preference (including a server override) gets one bounded
     // reconnect with reduced capabilities, not a speculative legacy message.
@@ -144,8 +139,7 @@ export class AutomaticAudioPlayer extends SendspinPlayer {
       super.disconnect('restart'); this.policy.reset(-1);
       this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; if (!this.destroyed && !this.stopped) this.retry(); }, 250);
     }, 4000);
-    core.protocolHandler.lastSentState = null;
-    if (this.preferredFormat) core.protocolHandler.sendStateUpdate();
+    this.setPreferredFormat(preferred ?? null);
   }
   async connect() {
     this.stopped = false;

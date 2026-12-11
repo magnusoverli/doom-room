@@ -39,8 +39,8 @@ class EventStream {
     this.response.vary('Accept-Encoding');
     if (this.response.req.acceptsEncodings('gzip')) {
       this.response.set('Content-Encoding', 'gzip');
-      // Fast streaming compression, with Node pipe backpressure in both directions.
-      const gzip = this.gzip = createGzip({ level: constants.Z_BEST_SPEED });
+      // Flush as part of each frame's compression job, including tiny heartbeats.
+      const gzip = this.gzip = createGzip({ level: constants.Z_BEST_SPEED, flush: constants.Z_SYNC_FLUSH });
       gzip.on('error', () => { this.release(); this.response.destroy(); });
       gzip.on('drain', this.drain);
       this.response.once('close', () => gzip.destroy());
@@ -68,9 +68,6 @@ class EventStream {
 
   private write(frame: string) {
     const accepted = (this.gzip ?? this.response).write(frame);
-    // A sync flush makes even a tiny event/heartbeat decodable immediately,
-    // without closing the gzip stream or resetting its reusable dictionary.
-    this.gzip?.flush(constants.Z_SYNC_FLUSH);
     if (accepted && !this.response.writableNeedDrain && !this.gzip?.writableNeedDrain) return;
     this.block();
   }

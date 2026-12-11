@@ -1,5 +1,33 @@
 # Frontend/backend performance and latency findings
 
+## Repository review — 2026-12-11
+
+The room and audio command paths are isolated from slow catalogue and playlist work in the repository fixtures. The largest measured playback delay is waiting for Music Assistant to resolve the recording, configure the queue and confirm the command. The most useful local improvements were avoiding repeated work per catalogue row, playlist image and live event.
+
+| Boundary | Finding on the current code |
+| --- | --- |
+| Browser → server | Host/display bootstrap from their event stream. Settings and browser audio load separately from the initial page. The participant now compares full playlist snapshots only when owner and revision match: availability and playback state can change without a revision bump. The server still sends a full snapshot for a small playlist edit. |
+| Server → Music Assistant | With four catalogue searches held for 250 ms, playback resolution took 2.3 ms. With a synthetic 200 ms delay per upstream request, confirmed Play took 1.21 s (six requests, configured queue) or 2.01 s (ten requests, queue policies needed changing). Reveal took no upstream requests. These are command acknowledgements, not audible start times. Optional missing-artwork lookups can still hold artist/album results for up to 1.5 s. |
+| Catalogue → browser | Distinct albums no longer incur evidence profiling just to confirm that there is nothing to group. Metadata collisions still require identity and edition checks, including incompatible recording lengths. The browser still constructs rows for large result sets; rendered interaction latency was not measured. |
+| Uploads → private storage | Upload and thumbnail routes now verify the owner without constructing and sorting the entire playlist. Access is still rechecked after asynchronous reads. A list read behind a 250 ms track capture took 0.5 ms. Durable saves and the full-file checksum before playback remain storage-dependent. |
+| Realtime → viewers | Each compressed live event now sync-flushes in its own write. Slow viewers still get coalesced snapshots; other viewers do not wait. Spectrum windows still overlap. The 1,000-entry list fixture is about 341 KB plain or 32 KB gzipped; compression reduces transfer cost but the browser still parses the whole snapshot. |
+| Browser audio | Sendspin 6.1 handles format preferences through its public API. The adapter refreshes the codec list on a new handshake so a failed decoder cannot be advertised again. LAN and online buffering remain distinct; these settings trade startup time for continuity. |
+
+**Measured changes.** Median of five before/after runs on Linux x64 using the same Node 26.15.0 and dependency tree; baseline source `cd54de8`. For grouping, each run used five warmups then 30 samples of 2,000 distinct single-provider albums. The stream fixture sends 300 spectrum updates to 20 loopback viewers, checks the decoded frames byte-for-byte and includes both ends in its CPU measurement.
+
+| Fixture | Before | After |
+| --- | ---: | ---: |
+| Group 2,000 distinct album titles, median | 7.38 ms | 3.13 ms |
+| Compressed spectrum delivery to 20 viewers, p95 | 1.04 ms | 0.77 ms |
+| Process CPU for those 300 updates | 574 ms | 509 ms |
+| Spectrum payload per viewer | 295 KB | 295 KB |
+
+The repository probes are `node --import tsx scripts/stream-bench.ts`, `scripts/backend-latency-audit.ts` and `scripts/ma-latency-audit.ts` (same invocation). The main remaining opportunities are reducing optional work before browse results appear and reducing full-list processing on large playlists. Neither the loopback timings nor the injected Music Assistant delay measures phone rendering, Home Assistant storage, Funnel throughput or physical audio latency.
+
+**Version review.** All 18 direct npm dependencies matched the registry’s latest releases. The lockfile was refreshed within upstream dependency constraints. Both Docker stages and CI use Node 26.15.0 LTS; the image uses Alpine 3.25 and Tailscale 1.106.4. The Tailscale release retains the reviewed ServeConfig shape and 90-second proxy idle timeout. External Actions were checked against their releases and remain commit-pinned. The six committed font files match the latest Fontsource Inter Variable and Grenze packages (5.3.1) byte-for-byte. The Home Assistant minimum, persisted data versions and supported Music Assistant API schema are compatibility contracts rather than dependencies to upgrade.
+
+## Historical investigation
+
 Date: 2026-11-13  
 Application version investigated: 2.1.8  
 Investigation environment: Windows, Node.js 26.13.0

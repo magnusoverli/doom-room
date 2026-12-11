@@ -1,6 +1,6 @@
 {
   "name": "doom-room",
-  "version": "2.1.11",
+  "version": "2.1.12",
   "description": "Turn-based music sharing for Home Assistant, powered by Music Assistant.",
   "license": "MIT",
   "repository": {
@@ -12,7 +12,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=26.13.0 <27"
+    "node": ">=26.15.0 <27"
   },
   "scripts": {
     "build": "vite build && tsc -p tsconfig.server.json && node scripts/build-sendspin.mjs",
@@ -29,25 +29,25 @@
     "ma:probe": "tsx scripts/ma-probe.ts"
   },
   "dependencies": {
-    "@noble/ciphers": "2.4.0",
-    "@sendspin/sendspin-js": "6.0.0",
+    "@noble/ciphers": "2.5.0",
+    "@sendspin/sendspin-js": "6.1.0",
     "bonjour-service": "^1.4.4",
     "express": "^5.3.0",
     "ipaddr.js": "^2.5.0",
-    "music-metadata": "^12.3.5",
+    "music-metadata": "^13.2.2",
     "qrcode": "^1.5.4",
-    "sharp": "^0.35.5",
-    "ws": "^8.22.2",
+    "sharp": "^0.35.6",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.66.0",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.4.2"
   }
 }

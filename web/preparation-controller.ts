@@ -98,8 +98,11 @@ export class PreparationController {
     } catch { /* The server list is still authoritative if local draft storage is unavailable. */ }
   }
   accept(view: PreparationView) {
-    if (this.server?.ownerId === view.ownerId && this.server.revision > view.revision) return;
-    if (this.server && JSON.stringify(this.server) === JSON.stringify(view)) return;
+    if (this.server?.ownerId === view.ownerId) {
+      if (this.server.revision > view.revision) return;
+      // Equal revisions may still change source availability or playback state.
+      if (this.server.revision === view.revision && JSON.stringify(this.server) === JSON.stringify(view)) return;
+    }
     if (this.server?.ownerId !== view.ownerId) {
       this.epoch++; this.sender = undefined; this.saving = false; this.warning = ''; this.conflict = false;
       this.added.clear(); this.addedEntries.clear(); this.lastSavedUploadId = undefined; this.restoreQueue(view.ownerId);

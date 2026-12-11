@@ -496,6 +496,7 @@ test('metadata display grouping preserves known conflicts/editions and does not 
     assert.equal(sameMetadataPresentation('album', { ...a, album_type: 'album' }, modified), false);
   }
   const first = metadataOnly(track('spotify')); const second = metadataOnly(track('tidal'));
+  assert.equal(presentCatalogueItems('track', [first, { ...second, duration: 325 }]).length, 2);
   assert.equal(sameMetadataPresentation('track', first, second), true); assert.equal(sameCatalogueItem('track', first, second), false);
   const alternatives: IdentityMedia[] = [{ ...second, duration: 325 }, { ...second, duration: 0 }, { ...second, version: 'Remaster' },
     { ...second, album: { ...second.album, version: 'Deluxe' } }, { ...second, disc_number: 2 }, { ...second, track_number: 2 },

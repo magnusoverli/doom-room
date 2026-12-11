@@ -130,8 +130,10 @@ for (const latency of [0, 50, 200]) {
   const f = await fixture();
   try {
     await f.play(); f.remote.ignoreControl('pause');
-    results.push(await f.measure('pause-never-confirmed', 0, () =>
-      assert.rejects(f.control('pause'), /Playback connectivity or queue state is uncertain/)));
+    results.push(await f.measure('pause-never-confirmed', 0, async () => {
+      await assert.rejects(f.control('pause'), { status: 503 });
+      assert.equal(f.state().playbackProblem?.code, 'pause-unconfirmed');
+    }));
   } finally { await f.close(); }
 }
 

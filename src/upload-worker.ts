@@ -45,7 +45,7 @@ process.once('message', async (message: { directory: string; filename: string })
     }
     const fallback = message.filename.replace(/\.[^.]+$/, '');
     process.send?.({ ok: true, value: { extension: type[0], contentType: type[1], artwork, metadata: {
-      title: clean(common?.title) || clean(fallback) || 'Untitled track', artist: clean(common?.artists?.join(', ') || common?.artist || common?.albumartist),
+      title: clean(common?.title) || clean(fallback) || 'Untitled track', artist: clean(common?.artists?.join(', ') || common?.artist || common?.albumArtist),
       album: clean(common?.album), version: '', provider: 'Uploaded file', duration,
     } } });
   } catch (error) {

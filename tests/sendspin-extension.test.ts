@@ -69,7 +69,7 @@ async function fixture(t: TestContext, probe: (codec: AudioCodec, mode?: Decoder
 
 test('SDK extension contract is pinned and real client hello advertises only verified codecs', async t => {
   const pkg = JSON.parse(await readFile(new URL('../node_modules/@sendspin/sendspin-js/package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '6.0.0', 'Revalidate this scoped extension before upgrading the SDK.');
+  assert.equal(pkg.version, '6.1.0', 'Revalidate this scoped extension before upgrading the SDK.');
   const f = await fixture(t); f.core.protocolHandler.sendClientHello();
   const hello = f.messages.at(-1) as { payload: { 'player@v1_support': { supported_formats: StreamFormat[]; buffer_capacity: number } } };
   // Node lacks WebCodecs: the actual SDK applies its own compatibility filter.
@@ -162,6 +162,7 @@ test('ignored format requests re-register the same identity automatically and re
   f.fail(); t.mock.timers.tick(4000); assert.equal(f.retries(), 0);
   t.mock.timers.tick(250); assert.equal(f.retries(), 1); assert.equal(f.closes(), 0);
   await f.player.connect(); assert.equal(f.player.clientId, id); assert.deepEqual(f.core.protocolHandler.codecs, ['flac', 'pcm']);
+  f.hello(); assert.deepEqual(f.player.diagnostics().advertisedCodecs, ['flac', 'pcm']);
 });
 
 test('stop cancels codec fallback deadlines and late probe completion cannot reconnect a destroyed player', async t => {

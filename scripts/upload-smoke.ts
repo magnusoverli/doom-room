@@ -38,7 +38,7 @@ try {
   const pictureTag = Buffer.concat([header, mime, details, picture]).toString('base64');
   const formats = [
     { name: 'cbr.mp3', args: ['-c:a', 'libmp3lame', '-b:a', '128k', '-id3v2_version', '3'], cover: 'jpg' },
-    { name: 'vbr.mp3', args: ['-c:a', 'libmp3lame', '-q:a', '3', '-id3v2_version', '4'], cover: 'png' },
+    { name: 'vbr.mp3', args: ['-c:a', 'libmp3lame', '-q:a', '3', '-id3v2_version', '4'], cover: 'png', albumArtistOnly: true },
     { name: 'aac-in-m4a.m4a', args: ['-c:a', 'aac', '-b:a', '128k'], cover: 'jpg' },
     { name: 'apple-lossless.m4a', args: ['-c:a', 'alac'], cover: 'png' },
     { name: 'lossless.flac', args: ['-c:a', 'flac'], cover: 'png' },
@@ -51,12 +51,14 @@ try {
   for (const format of formats) {
     const coverArgs = format.cover ? ['-i', `/tmp/cover.${format.cover}`, '-map', '0:a:0', '-map', '1:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic', '-metadata:s:v:0', 'comment=Cover (front)'] : [];
     await docker('exec', container, 'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2', ...coverArgs,
-      ...format.args, '-metadata', `title=Container ${format.name}`, '-metadata', 'artist=Container track artist', '-metadata', 'album_artist=Container album artist', '-metadata', 'album=Container album', `/tmp/${format.name}`);
+      ...format.args, '-metadata', `title=Container ${format.name}`, ...(format.albumArtistOnly ? [] : ['-metadata', 'artist=Container track artist']),
+      '-metadata', 'album_artist=Container album artist', '-metadata', 'album=Container album', `/tmp/${format.name}`);
     const bytes = Buffer.from(await docker('exec', container, 'node', '-e', `console.log(require('fs').readFileSync('/tmp/${format.name}').toString('base64'))`), 'base64');
     const id = randomUUID(); uploadIds.push(id);
     const uploaded = await fetch(`${origin}/api/participant/preparations/uploads/${id}`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/octet-stream', 'X-Upload-Filename': format.name, Cookie: credentials }, body: new Uint8Array(bytes), signal: AbortSignal.timeout(20_000) });
     assert.equal(uploaded.status, 200, `${format.name}: ${await uploaded.clone().text()}`); const preview = await uploaded.json() as UploadPreview;
-    assert.equal(preview.title, `Container ${format.name}`); assert.equal(preview.artist, 'Container track artist'); assert.equal(preview.album, 'Container album'); assert.ok(preview.duration > 1 && preview.duration < 3);
+    assert.equal(preview.title, `Container ${format.name}`); assert.equal(preview.artist, format.albumArtistOnly ? 'Container album artist' : 'Container track artist');
+    assert.equal(preview.album, 'Container album'); assert.ok(preview.duration > 1 && preview.duration < 3);
     if (format.cover || format.embedded) {
       assert.ok(preview.artwork, `${format.name} cover extraction`);
       const image = await fetch(`${origin}${preview.artwork}?size=160`, { headers: { Cookie: libraryCookie } }); assert.equal(image.status, 200);

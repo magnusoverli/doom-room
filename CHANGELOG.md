@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.1.12] — 2026-12-11
+
+- Reduce work during catalogue browsing, private-list updates and upload artwork requests. Live updates flush each compressed event in the same compression job.
+- Update the Node LTS and Alpine images, Tailscale, CI tooling and npm dependencies. Browser speakers use Sendspin 6.1’s format negotiation API; uploaded audio retains album-artist fallback with music-metadata 13.
+
 ## [2.1.11] — 2026-11-13
 
 - Keep room controls responsive during image processing and sign-in by coordinating expensive background work, and make APIs ready independently of profile-picture indexing.

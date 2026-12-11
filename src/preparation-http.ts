@@ -73,38 +73,38 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
   app.post(`${prefix}/uploads/:uploadId`, async (req, res) => {
     const uploadId = uuid.parse(req.params.uploadId);
     if (!req.is('application/octet-stream')) throw new AppError(415, 'Upload one file as application/octet-stream.');
-    const owner = await manager.read(credential(req)); const context = engine.catalogueContext(member(req));
+    const ownerId = await manager.ownerOf(credential(req)); const context = engine.catalogueContext(member(req));
     let filename: string;
     try { const header = req.headers['x-upload-filename']; if (typeof header !== 'string' || header.length > 12_000) throw new Error(); filename = decodeURIComponent(header); }
     catch { throw new AppError(400, 'The selected file needs a valid filename.'); }
     req.setTimeout(60_000, () => req.destroy());
     try {
-      const preview = await uploads.receive(owner.ownerId, uploadId, filename, req, req.signal);
-      await manager.read(credential(req));
+      const preview = await uploads.receive(ownerId, uploadId, filename, req, req.signal);
+      await manager.ownerOf(credential(req));
       if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Recover the completed upload from your private list before adding it.');
       res.json(preview);
     } finally { req.setTimeout(0); }
   });
   app.get(`${prefix}/uploads/:uploadId`, async (req, res) => {
-    const owner = await manager.read(credential(req)); const preview = await uploads.inspect(owner.ownerId, uuid.parse(req.params.uploadId));
-    await manager.read(credential(req)); res.json(preview);
+    const ownerId = await manager.ownerOf(credential(req)); const preview = await uploads.inspect(ownerId, uuid.parse(req.params.uploadId));
+    await manager.ownerOf(credential(req)); res.json(preview);
   });
   app.get(`${prefix}/uploads/:uploadId/artwork`, async (req, res) => {
-    const owner = await manager.read(credential(req)); const assetId = uuid.parse(req.params.uploadId);
-    await uploads.inspect(owner.ownerId, assetId); await manager.read(credential(req));
+    const ownerId = await manager.ownerOf(credential(req)); const assetId = uuid.parse(req.params.uploadId);
+    await uploads.inspect(ownerId, assetId); await manager.ownerOf(credential(req));
     const size = artworkSize.parse(req.query.size);
-    await sendArtwork(req, res, `upload:${await uploads.artworkKey(assetId, owner.ownerId, size)}`,
-      () => uploads.artwork(assetId, owner.ownerId, size), () => manager.read(credential(req)));
+    await sendArtwork(req, res, `upload:${await uploads.artworkKey(assetId, ownerId, size)}`,
+      () => uploads.artwork(assetId, ownerId, size), () => manager.ownerOf(credential(req)));
   });
   app.post(`${prefix}/uploads/:uploadId/discard`, async (req, res) => {
     body(req, empty); const discarded = await manager.discardUpload(credential(req), uuid.parse(req.params.uploadId), (ownerId, assetId) => uploads.remove(ownerId, assetId));
     res.json({ discarded, saved: !discarded }); // Forgetting a local draft must never delete an ambiguously acknowledged saved entry.
   });
   app.post(`${prefix}/add-upload`, jsonBody(z.strictObject({ operation: preparationOperationSchema, uploadId: uuid, text: uploadTextSchema }), async (input, req, res) => {
-    const owner = await manager.read(credential(req));
+    const ownerId = await manager.ownerOf(credential(req));
     const result = await manager.addCaptured(credential(req), input.operation, JSON.stringify(['upload', input.uploadId, input.text]), async () => {
       const context = engine.catalogueContext(member(req));
-      const saved = await uploads.capture(owner.ownerId, input.uploadId, input.text);
+      const saved = await uploads.capture(ownerId, input.uploadId, input.text);
       if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Your upload was kept.');
       return saved;
     });
@@ -116,12 +116,12 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
     res.json(await manager.purgeUpload(credential(req), input.operation, input.entryId, assetId => uploads.busy(assetId), (ownerId, assetId) => uploads.remove(ownerId, assetId)));
   }));
   app.post(`${prefix}/replace-upload`, jsonBody(z.strictObject({ operation: preparationOperationSchema, entryId: uuid, uploadId: uuid, text: uploadTextSchema }), async (input, req, res) => {
-    const owner = await manager.read(credential(req));
+    const ownerId = await manager.ownerOf(credential(req));
     const result = await manager.replaceCaptured(credential(req), input.operation, input.entryId, JSON.stringify(['upload', input.uploadId, input.text]), async () => {
       const context = engine.catalogueContext(member(req));
       const original = await manager.selection(credential(req), input.entryId);
       if (original.source !== 'upload') throw new AppError(422, 'Choose an uploaded song to replace with a new file.');
-      const saved = await uploads.capture(owner.ownerId, input.uploadId, input.text);
+      const saved = await uploads.capture(ownerId, input.uploadId, input.text);
       if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Your playlist was kept.');
       return saved;
     });
@@ -194,8 +194,8 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
     const size = artworkSize.parse(req.query.size);
     let key: string; let read: () => Promise<ArtworkData>;
     if (selection.source === 'upload' && kind === 'artwork' && selection.artworkAssetId) {
-      const owner = await manager.read(credential(req));
-      key = `upload:${await uploads.artworkKey(selection.assetId, owner.ownerId, size)}`; read = () => uploads.artwork(selection.assetId, owner.ownerId, size);
+      const ownerId = await manager.ownerOf(credential(req));
+      key = `upload:${await uploads.artworkKey(selection.assetId, ownerId, size)}`; read = () => uploads.artwork(selection.assetId, ownerId, size);
     } else if (integrations && selection.source === 'music-assistant') {
       key = integrations.savedArtworkKey(selection, kind, size); read = () => integrations.savedArtwork(selection, kind, size);
     }

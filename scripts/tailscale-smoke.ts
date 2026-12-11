@@ -1,9 +1,14 @@
 import { docker, image } from './container-fixture.js';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 
 // Real pinned binaries, as the same non-root user as the app. No login, public tunnel,
 // host privileges or external network is needed for this packaging contract.
 const name = `doom-room-tailscale-smoke-${randomUUID()}`;
+const dockerfile = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+const pinnedVersion = /^FROM tailscale\/tailscale:v(\d+\.\d+\.\d+)@sha256:/m.exec(dockerfile)?.[1];
+assert.ok(pinnedVersion, 'Expected a pinned Tailscale release in the Dockerfile');
 try {
 console.log(await docker('run', '--rm', '--name', name, '--network=none', '--user=node', '--entrypoint=node', image, '--input-type=module', '-e', `
   import assert from 'node:assert/strict';
@@ -12,7 +17,7 @@ console.log(await docker('run', '--rm', '--name', name, '--network=none', '--use
   import { setTimeout } from 'node:timers/promises';
   import { TailscaleConnector } from './dist/server/tailscale.js';
   assert.notEqual(process.getuid(), 0);
-  assert.match(execFileSync('/usr/local/bin/tailscale', ['version'], { encoding: 'utf8' }), /^1\\.104\\.4/);
+  assert.equal(execFileSync('/usr/local/bin/tailscale', ['version'], { encoding: 'utf8' }).split('\\n')[0], ${JSON.stringify(pinnedVersion)});
   assert.match(await readFile('./licenses/tailscale.txt', 'utf8'), /BSD 3-Clause/);
   const dir = await mkdtemp('/tmp/doom-room-tailscale-');
   const connector = new TailscaleConnector(dir, dir + '/run');
