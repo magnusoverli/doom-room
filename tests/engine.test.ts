@@ -208,6 +208,85 @@ test('pause, explicit stop, and stale playback completion never advance', async 
   await f.engine.complete(id); assert.equal(f.host().current!.nickname, 'Alex');
 });
 
+test('giving the turn jumps in place, stops once and rejects stale actions and completions', async t => {
+  const f = await fixture(); t.after(() => f.adapter.close());
+  const third = await f.engine.join('Jordan'); await f.engine.join('Taylor');
+  const jordan = f.participant(third).me!.id;
+  const before = f.host();
+  await f.engine.play(f.alex, before.turnId!, null, 'demo:aurora');
+  const playing = f.host(); const stops: string[] = [];
+  const control = f.adapter.control.bind(f.adapter);
+  f.adapter.control = async action => { stops.push(action); await control(action); };
+  await assert.rejects(f.engine.manageTurn(jordan, 'give', before.turnId!, before.revision), status(409));
+  await assert.rejects(f.engine.manageTurn(playing.current!.id, 'give', playing.turnId!, playing.revision), status(409));
+  await assert.rejects(f.engine.manageTurn(crypto.randomUUID(), 'give', playing.turnId!, playing.revision), status(404));
+  assert.deepEqual(stops, []);
+  await f.engine.manageTurn(jordan, 'give', playing.turnId!, playing.revision);
+  await f.engine.complete(playing.hostPlayback!.id);
+  await assert.rejects(f.engine.manageTurn(jordan, 'pause', playing.turnId!, f.host().revision), status(409));
+  assert.deepEqual(stops, ['stop']);
+  assert.equal(f.host().hostPlayback, null); assert.equal(f.participant(third).myTurn, true);
+  assert.equal(f.host().next?.nickname, 'Taylor'); assert.deepEqual(f.host().rotation, before.rotation);
+  await f.engine.advance(f.host().turnId!, third);
+  assert.equal(f.host().current?.nickname, 'Taylor'); assert.equal(f.host().next?.nickname, 'Alex');
+});
+
+test('paused seats keep their places but do not count towards turns, including after reorder and removal', async t => {
+  const f = await fixture(); t.after(() => f.adapter.close());
+  const jordan = await f.engine.join('Jordan');
+  const sam = f.participant(f.sam).me!.id;
+  await f.engine.play(f.alex, f.host().turnId!, null, 'demo:aurora');
+  const before = f.host();
+  await f.engine.manageTurn(sam, 'pause', before.turnId!, before.revision);
+  assert.equal(f.host().turnId, before.turnId); assert.deepEqual(f.host().hostPlayback, before.hostPlayback);
+  assert.equal(f.engine.listeningOrder().rotation[1]?.turnsPaused, true);
+  assert.equal(f.display().next?.nickname, 'Jordan');
+  assert.deepEqual(f.participant(jordan).position, { seat: 3, total: 3, turnsUntil: 1 });
+  assert.deepEqual(f.participant(f.sam).position, { seat: 2, total: 3, turnsUntil: null });
+  await assert.rejects(f.engine.manageTurn(sam, 'give', before.turnId!, f.host().revision), status(409));
+  await assert.rejects(f.engine.play(f.sam, before.turnId!, null, 'demo:night'), status(403));
+  await f.engine.complete(before.hostPlayback!.id);
+  assert.equal(f.participant(jordan).myTurn, true);
+  await f.engine.reorder(f.host().rotation!.map(p => p.id).reverse(), f.host().revision);
+  assert.equal(f.host().next?.nickname, 'Alex');
+  await f.engine.remove(f.host().current!.id, f.host().revision);
+  assert.equal(f.host().current?.nickname, 'Alex'); assert.equal(f.host().next?.nickname, 'Alex');
+  const turn = f.host().turnId!;
+  await f.engine.manageTurn(sam, 'resume', turn, f.host().revision);
+  assert.equal(f.host().turnId, turn); assert.equal(f.host().next?.id, sam);
+  assert.deepEqual(f.host().rotation!.map(p => p.nickname), ['Sam', 'Alex']);
+});
+
+test('pausing the last listener survives restart; resuming or joining gives a turn only when vacant', async t => {
+  const f = await fixture(); t.after(() => f.adapter.close());
+  const alex = f.host().current!.id; const sam = f.host().next!.id;
+  await f.engine.play(f.alex, f.host().turnId!, null, 'demo:aurora');
+  await f.engine.manageTurn(alex, 'pause', f.host().turnId!, f.host().revision);
+  assert.equal(f.host().current?.id, sam); assert.equal(f.host().hostPlayback, null);
+  await f.engine.manageTurn(sam, 'pause', f.host().turnId!, f.host().revision);
+  assert.equal(f.host().current, null); assert.equal(f.host().next, null);
+  const engine = new Engine(f.store, f.adapter, 'http://localhost:3000'); await engine.init();
+  const host = () => engine.view({ kind: 'host' });
+  assert.deepEqual(host().rotation, f.host().rotation); assert.equal(host().current, null);
+  await assert.rejects(engine.advance(host().turnId!), status(409));
+  await engine.manageTurn(sam, 'resume', host().turnId!, host().revision);
+  assert.equal(host().current?.id, sam); assert.equal(host().hostPlayback, null);
+  await engine.manageTurn(sam, 'pause', host().turnId!, host().revision);
+  await engine.join('Jordan');
+  assert.equal(host().current?.nickname, 'Jordan'); assert.equal(host().next?.nickname, 'Jordan');
+});
+
+test('an unsuccessful stop does not give away or pause the current turn', async t => {
+  const f = await fixture(); t.after(() => f.adapter.close());
+  await f.engine.play(f.alex, f.host().turnId!, null, 'demo:aurora');
+  const before = f.host();
+  f.adapter.control = async () => { throw new AppError(503, 'Cannot stop'); };
+  await assert.rejects(f.engine.manageTurn(before.next!.id, 'give', before.turnId!, before.revision), status(503));
+  await assert.rejects(f.engine.manageTurn(before.current!.id, 'pause', before.turnId!, before.revision), status(503));
+  assert.equal(f.host().revision, before.revision); assert.equal(f.host().turnId, before.turnId);
+  assert.deepEqual(f.host().hostPlayback, before.hostPlayback);
+});
+
 test('late joins and reordering preserve current; removal chooses a deterministic successor', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   const turn = f.host().turnId!;

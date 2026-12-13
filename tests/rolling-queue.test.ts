@@ -79,6 +79,26 @@ test('rolls across seats and played history without replay, leaking a future ent
   assert.ok(!f.remote.calls.some(c => c.command === 'player_queues/stop'));
 });
 
+for (const buffered of [false, true]) test(`pausing the next listener skips their ${buffered ? 'buffered' : 'editable'} song without consuming it`, async t => {
+  const f = await fixture(t);
+  const saved = await f.b.add('Secret B'); await f.a.add('New first song');
+  await f.engine.setAutoplay('next-participant', 0); await f.start();
+  const playing = f.host();
+  if (buffered) f.q.index_in_buffer = 1;
+  await f.engine.manageTurn(f.b.id, 'pause', playing.turnId!, playing.revision); await f.engine.drain();
+  assert.equal(f.host().turnId, playing.turnId); assert.equal(f.host().next?.id, f.a.id);
+  assert.match(JSON.stringify(f.q.next_item), buffered ? /Secret B/ : /New first song/);
+  await f.boundary();
+  assert.equal(f.a.view().ownPlayback?.track.title, 'New first song');
+  assert.equal(f.b.view().myTurn, false); assert.equal(f.b.view().me?.turnsPaused, true);
+  assert.equal((await f.b.read()).upcoming[0]?.id, saved); assert.equal((await f.b.read()).played.length, 0);
+  assert.equal(f.host().hostPlayback?.revealed, false);
+  assert.doesNotMatch(JSON.stringify(f.host()), /Secret B/);
+  const turn = f.host().turnId!;
+  await f.engine.manageTurn(f.b.id, 'resume', turn, f.host().revision); await f.engine.drain();
+  assert.equal(f.host().turnId, turn); assert.match(JSON.stringify(f.q.next_item), /Secret B/);
+});
+
 test('a committed song follows its original seat through late edits and switching to wait', async t => {
   const f = await fixture(t);
   const first = await f.b.add('Secret B'); const other = await f.b.add('New first song');

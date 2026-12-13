@@ -29,7 +29,10 @@ export class OrderDrag {
     list.addEventListener('pointermove', this.pointerMove);
     list.addEventListener('pointerup', this.pointerUp);
     list.addEventListener('pointercancel', () => this.cancel());
-    list.addEventListener('lostpointercapture', () => this.cancel());
+    list.addEventListener('lostpointercapture', event => {
+      // Touch may transfer implicit capture from the name/avatar to the card.
+      if (this.drag?.source === event.target && this.drag.pointer === event.pointerId) this.cancel();
+    });
     list.addEventListener('keydown', this.keydown);
     list.addEventListener('focusout', event => {
       if (this.drag && this.drag.pointer === undefined && !list.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) this.cancel();
@@ -38,7 +41,7 @@ export class OrderDrag {
     // Once a held card is picked up, the finger moves the card instead of scrolling the page or list.
     list.addEventListener('touchmove', event => { if (this.drag?.touch && this.drag.active) event.preventDefault(); }, { passive: false });
     list.addEventListener('contextmenu', event => { if (this.drag?.touch) event.preventDefault(); });
-    // Track the whole gesture, including presses on the trash icon and releases after cancellation.
+    // A drag or swipe must not open the participant's actions on release.
     document.addEventListener('pointermove', event => this.trackPress(event), true);
     document.addEventListener('pointerup', event => {
       this.trackPress(event); if (this.press?.pointer === event.pointerId) this.press = undefined;
@@ -110,13 +113,14 @@ export class OrderDrag {
       const drag = this.drag; drag.touch = true;
       drag.hold = setTimeout(() => {
         if (this.drag !== drag || drag.active) return;
-        try { this.list.setPointerCapture(drag.pointer!); } catch { this.clear(); return; }
+        try { source.setPointerCapture(drag.pointer!); } catch { this.clear(); return; }
         try { navigator.vibrate?.(12); } catch { /* Optional feedback. */ }
         source.focus({ preventScroll: true }); this.begin(drag);
       }, touchHoldMs);
       return;
     }
-    source.focus({ preventScroll: true }); this.list.setPointerCapture(event.pointerId);
+    // Capture on the card so a plain click still targets it, even over an avatar.
+    source.focus({ preventScroll: true }); source.setPointerCapture(event.pointerId);
   };
 
   private trackPress(event: PointerEvent) {
@@ -147,6 +151,7 @@ export class OrderDrag {
     if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault(); if (event.repeat) return;
       if (this.drag) { if (this.drag.pointer === undefined) this.drop(); }
+      else if (event.key === 'Enter') event.target.click();
       else { this.drag = this.create(event.target); if (this.drag) this.begin(this.drag); }
       return;
     }
@@ -248,6 +253,6 @@ export class OrderDrag {
     const drag = this.drag; this.drag = undefined; cancelAnimationFrame(this.frame); this.frame = 0; clearTimeout(drag?.hold);
     drag?.ghost?.remove(); drag?.source.classList.remove('is-dragging', 'is-keyboard-dragging');
     this.list.classList.remove('is-dragging');
-    if (drag?.pointer !== undefined && this.list.hasPointerCapture(drag.pointer)) this.list.releasePointerCapture(drag.pointer);
+    if (drag?.pointer !== undefined && drag.source.hasPointerCapture(drag.pointer)) drag.source.releasePointerCapture(drag.pointer);
   }
 }

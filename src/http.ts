@@ -288,6 +288,9 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
   app.post('/api/host/advance', jsonBody(z.strictObject({ turnId: turn }), async (input, _req, res) => {
     await engine.advance(input.turnId); res.json(engine.view({ kind: 'host' }));
   }));
+  app.post('/api/host/turn', jsonBody(z.strictObject({ id: turn, action: z.enum(['give', 'pause', 'resume']), turnId: turn, revision }), async (input, _req, res) => {
+    await engine.manageTurn(input.id, input.action, input.turnId, input.revision); res.json(engine.view({ kind: 'host' }));
+  }));
   app.post('/api/host/stop', jsonBody(z.strictObject({ turnId: turn, playbackId: turn }), async (input, _req, res) => {
     await engine.stopForHost(input.turnId, input.playbackId); res.json(engine.view({ kind: 'host' }));
   }));

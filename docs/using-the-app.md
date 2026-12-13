@@ -50,7 +50,13 @@ Choose a still JPEG, PNG or WebP image up to 10 MB and 40 megapixels. Camera cap
 
 In the listening order, highlighted cards identify the current and next participants. Cards are narrower, with vertically centered names and no status subtitles; screen readers still announce current, next and your own turn. A multicolour spectrum border appears on the current participant only during playback, with closely spaced needles extending entirely inside the card. It disappears while choosing a song, paused, stopped or disconnected. With the visualizer receiving audio, the needles react to the room’s audio; quiet bands remain short and faint, and silent bands are invisible. Reduced-motion preferences keep the border static during playback.
 
-On mobile, the compact listening order starts with the current participant, followed by the next. Cards rotate as turns advance; scroll horizontally to see the remaining participants. Your own card stays highlighted. This presentation does not change the saved turn order or desktop layout.
+On mobile, the compact listening order starts with the current participant. Cards rotate as turns advance; scroll horizontally to see the remaining participants. Your own card stays highlighted. This presentation does not change the saved turn order or desktop layout.
+
+On **Host desk**, click or tap a participant’s card, or focus it and press **Enter**. These actions leave the saved order intact:
+
+- **Give turn** stops the current song and jumps directly to the selected participant. They choose when to play. In A → B → C → D, giving C the turn makes D next.
+- **Pause turns** skips that person until you resume them. Their card stays in place with a pause symbol, and they can still prepare music. If it’s their turn, their song stops and the turn passes to the next available person. If their upcoming song was already buffered, you may hear it briefly before Doom Room stops it. It stays in their playlist.
+- **Resume turns** brings them back at their saved position without interrupting anyone. If everyone is paused, the first person resumed or newly joined gets the turn. Pauses survive restarts.
 
 On **Host desk**, drag any participant card into a new position. Neighbouring cards slide aside to preview the new order; dropping saves it. Drag near either edge of the list to scroll through longer orders. On a touch screen, press and hold a card to pick it up; an ordinary swipe scrolls the order. With a keyboard, focus a card and press **Space**, use the arrow keys to choose its position, then **Enter** or **Space** to drop; **Escape** cancels. Reordering does not replace the current listener or interrupt their song. Advancing a turn stops only playback still owned by this app, then gives the next person control. To delete a user, open **Settings → Users → Manage → Delete user**; this also removes their place in the order. Names and turn order are public; private song lists are not.
 

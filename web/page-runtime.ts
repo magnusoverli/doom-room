@@ -218,6 +218,13 @@ const playback = page === 'host' ? new Playback({ ...playbackOptions, role: 'hos
 }) : undefined;
 listeningOrder.setManagement(page === 'host' ? {
   disabled: () => busy || !realtime || !view?.connected,
+  manage: (person, action, revision) => run(async () => {
+    if (!view?.turnId) return;
+    if (action === 'give' || person.id === view.current?.id) player.cancel();
+    await mutate('/api/host/turn', { id: person.id, action, revision, turnId: view.turnId });
+    listeningOrder.announce(action === 'give' ? `It’s ${person.nickname}’s turn.` :
+      `${person.nickname}’s turns ${action === 'pause' ? 'paused' : 'resumed'}.`);
+  }),
   reorder: ({ id, ids, revision }) => run(async () => {
     if (!view) return;
     const name = view.rotation?.find(person => person.id === id)?.nickname ?? 'Participant';
@@ -428,7 +435,7 @@ function accept(next: View) {
   if (playerOnly) { renderParticipantPlayer(); return; }
   if (page === 'participant' && next.me) {
     const position = next.position;
-    const turnMessage = next.myTurn ? 'It’s your turn to share.'
+    const turnMessage = next.me.turnsPaused ? 'Your turns are paused.' : next.myTurn ? 'It’s your turn to share.'
       : next.current ? `${next.current.nickname}’s turn. ${position?.turnsUntil === 1 ? 'You are up next.' : position?.turnsUntil != null ? `Your turn is ${position.turnsUntil} turns away.` : ''}`
       : 'The Doom Room is ready.';
     if (turnAnnouncement.textContent !== turnMessage) turnAnnouncement.textContent = turnMessage;
@@ -533,7 +540,7 @@ function host() {
       !view.playbackAvailable && v.get('setup', () => link('Set up music and speaker', '/host/settings')));
     return main;
   }
-  children(workspace, renderPlayback(view));
+  children(workspace, renderPlayback(view), v.el('order-hint', 'p', 'Select a participant above to manage turns. Drag to reorder.', 'muted small'));
   return main;
 }
 function renderParticipantPlayer() {
@@ -576,8 +583,8 @@ function participant() {
   const state = view.myTurn ? 'mine' : position?.turnsUntil === 1 ? 'next' : 'listening';
   attr(main, 'data-turn-state', state);
   const hero = v.el('hero', 'section', undefined, `participant-hero is-${state}`); attr(hero, 'aria-label', 'Your turn status');
-  const title = v.el('title', 'h1', view.myTurn ? 'Your turn.' : view.current ? `${view.current.nickname}’s turn.` : productName); prop(title, 'title', title.textContent!);
-  const distance = v.el('distance', 'p', !view.myTurn && position ? position.turnsUntil === 1 ? 'You’re next' : `${position.turnsUntil} turns away` : '', 'turn-distance');
+  const title = v.el('title', 'h1', view.myTurn ? 'Your turn.' : view.current ? `${view.current.nickname}’s turn.` : 'All turns paused.'); prop(title, 'title', title.textContent!);
+  const distance = v.el('distance', 'p', view.me.turnsPaused ? 'Your turns are paused' : !view.myTurn && position ? position.turnsUntil === 1 ? 'You’re next' : `${position.turnsUntil} turns away` : '', 'turn-distance');
   const shortcuts = v.el('shortcuts', 'nav', undefined, 'music-shortcuts'); attr(shortcuts, 'aria-label', 'Your music shortcuts');
   const find = v.get('find', () => link('Find music', '#music-find', 'secondary button'));
   find.onclick = event => { event.preventDefault(); document.getElementById('catalogue-search')?.focus({ preventScroll: true }); document.getElementById('music-find')?.scrollIntoView({ block: 'start', behavior: 'instant' }); };

@@ -62,6 +62,8 @@ An explicit Play replaces the selected destination’s queue with one recording 
 
 With automatic play, Doom Room can append one upcoming catalogue song. Music Assistant clients with queue access can see that song and earlier played items. The turn changes when Music Assistant reports the verified successor playing at the expected track boundary. Music Assistant does not report a separate end reason between tracks, so an external skip very near the end can look like a natural transition.
 
+Pausing a listener’s turns updates the upcoming selection. If Music Assistant has already buffered their song, Doom Room stops it on verified handoff, keeps it in their playlist and applies the usual end-of-song setting with paused participants skipped. A short fragment may be audible.
+
 With no staged successor, idle stops the playback display immediately. The turn waits for Music Assistant’s completion flag for the exact owned item. This also applies to uploaded files, unknown current durations and crossfading queues, which use the usual separate automatic start. Elapsed time alone never advances a turn.
 
 When playback is uncertain, Doom Room conceals public song details and automatically checks Music Assistant. It restores controls for a verified catalogue song or releases obsolete ownership. Reconnection never repeats a playback command or advances the turn.

@@ -66,6 +66,7 @@ Room changes and audio commands have distinct serialization boundaries. Network 
 - A rolling handoff verifies the previous and successor items, stream source, queue policy, adjacent index and playback continuity. It commits the new turn, playback ID and reveal state together without Stop/Play. At queue end, idle stops presentation immediately and MA’s explicit `ended` flag advances the turn. Presentation clocks never advance turns.
 - External takeover invalidates app ownership without stopping foreign audio. The output monitor reconciles uncertain playback automatically.
 - Turn, destination, connection, and playback revisions reject stale commands and optimistic browser intentions.
+- `room.active` keeps every seat in saved order. **Give turn** changes the current seat directly. `turnsPaused` excludes a seat from turn distances, advancement and autoplay without changing membership. A room with no eligible seats has no current turn.
 - Restart drops playback/reveal, retains room/list/settings data, and never resumes audio automatically.
 
 ### Playback verification and failures

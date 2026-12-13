@@ -1,4 +1,4 @@
-import type { ListeningOrderView, Person, View } from '../src/model';
+import type { ListeningOrderView, Person, TurnAction, View } from '../src/model';
 import { el, link } from './dom';
 import { avatar } from './visuals';
 import { appPath } from './paths';
@@ -10,7 +10,11 @@ import { turnFirst, canonicalInsertion } from './order-presentation';
 import { fittingSeats } from './display-stage';
 import { TurnSpectrum } from './turn-spectrum';
 
-type Management = { disabled(): boolean; reorder(move: OrderMove): Promise<void> };
+type Management = {
+  disabled(): boolean;
+  reorder(move: OrderMove): Promise<void>;
+  manage(person: Person, action: TurnAction, revision: number): Promise<void>;
+};
 
 /** One persistent participant bar, shared by every application route. */
 export class ListeningOrder {
@@ -21,7 +25,8 @@ export class ListeningOrder {
   private qrImage = el('img');
   private empty = el('p', 'Loading listening order…', 'muted order-empty');
   private announcement = el('p', undefined, 'sr-only order-announcement');
-  private help = el('p', 'Drag cards to reorder. Keyboard: Space to pick up, arrows to move, Enter to drop, Esc to cancel.', 'sr-only order-help');
+  private help = el('p', 'Select a card or press Enter for turn actions. Drag to reorder, or press Space to pick up, arrows to move, Enter to drop, Esc to cancel.', 'sr-only order-help');
+  private actions = el('dialog', undefined, 'list-dialog');
   private drag?: OrderDrag;
   private snapshot?: ListeningOrderView;
   private me?: Person;
@@ -50,7 +55,14 @@ export class ListeningOrder {
     bar.append(this.empty, this.list, this.status, this.qr);
     this.help.id = 'order-drag-help'; this.help.hidden = true;
     this.element.append(bar);
-    this.element.append(this.help, this.announcement);
+    this.actions.setAttribute('aria-labelledby', 'turn-actions-title');
+    this.actions.setAttribute('aria-describedby', 'turn-actions-summary');
+    this.actions.addEventListener('click', event => {
+      if (event.target !== this.actions) return;
+      const box = this.actions.getBoundingClientRect();
+      if (event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right) this.actions.close();
+    });
+    this.element.append(this.help, this.announcement, this.actions);
     // Resolve fluid CSS lengths without measuring already-flexed participant cards.
     this.measure.setAttribute('aria-hidden', 'true'); this.measure.hidden = true;
     this.measure.append(this.seatMeasure, this.moreMeasure); this.element.append(this.measure);
@@ -61,11 +73,50 @@ export class ListeningOrder {
         ids: canonicalInsertion((this.snapshot?.rotation ?? []).map(person => person.id), move.id, move.ids),
       } : move), announce: message => this.announce(message),
     });
+    this.list.addEventListener('click', event => {
+      const row = event.target instanceof Element && event.target.closest<HTMLElement>('.rotation-seat');
+      if (!row || row.getAttribute('aria-disabled') !== 'false') return;
+      const person = this.snapshot?.rotation.find(p => p.id === row.dataset.personId);
+      if (person && this.snapshot) this.showActions(person, this.snapshot);
+    });
     window.addEventListener('resize', () => {
       const mobile = stackedLayout();
       if (mobile === this.mobile) return;
       this.mobile = mobile; this.render();
     });
+  }
+
+  private showActions(person: Person, view: ListeningOrderView) {
+    const current = person.id === view.current?.id;
+    const header = el('div', undefined, 'list-dialog-header');
+    const title = el('h2', person.nickname); title.id = 'turn-actions-title'; header.append(title);
+    const summary = el('p');
+    if (person.turnsPaused) {
+      summary.textContent = view.current ? 'They’ll rejoin the rotation without interrupting the current turn.' : 'They’ll have the turn as soon as you resume them.';
+    } else if (current) {
+      const after = view.next && view.next.id !== person.id ? `${view.next.nickname} will take the turn.` : 'Everyone will be paused.';
+      summary.textContent = `Pausing their turns ends this turn and stops any playing song. ${after}`;
+    } else {
+      summary.textContent = 'Give them the turn now and stop the current song, or pause their turns to skip them until you resume them.';
+    }
+    summary.id = 'turn-actions-summary';
+    const buttons = el('div', undefined, 'list-dialog-actions');
+    const add = (label: string, action: TurnAction) => {
+      const button = el('button', label, action === 'pause' ? 'secondary' : undefined);
+      button.type = 'button';
+      button.onclick = () => {
+        this.actions.close();
+        if (this.management && !this.management.disabled()) void this.management.manage(person, action, view.revision);
+      };
+      buttons.append(button);
+    };
+    if (!current && !person.turnsPaused) add('Give turn', 'give');
+    if (person.turnsPaused) add('Resume turns', 'resume');
+    else add('Pause turns', 'pause');
+    const cancel = el('button', 'Cancel', 'secondary'); cancel.type = 'button'; cancel.autofocus = true;
+    cancel.onclick = () => this.actions.close(); buttons.append(cancel);
+    this.actions.replaceChildren(header, summary, el('p', 'The listening order stays the same.', 'muted'), buttons);
+    this.actions.showModal();
   }
 
   setManagement(management: Management | undefined) {
@@ -142,6 +193,8 @@ export class ListeningOrder {
 
   private accept(snapshot: ListeningOrderView) {
     if (this.snapshot?.roomId === snapshot.roomId && this.snapshot.epoch === snapshot.epoch && this.snapshot.revision > snapshot.revision) return;
+    if (this.actions.open && (this.snapshot?.epoch !== snapshot.epoch || this.snapshot?.roomId !== snapshot.roomId ||
+        this.snapshot.revision !== snapshot.revision)) this.actions.close();
     if (!snapshot.rotation.some(person => person.id === this.me?.id)) this.me = undefined;
     this.snapshot = snapshot; this.render();
   }
@@ -155,6 +208,7 @@ export class ListeningOrder {
 
   private updateControls() {
     const disabled = !this.management || this.management.disabled() || this.element.dataset.online !== 'true';
+    if (disabled && this.actions.open) this.actions.close();
     for (const row of this.list.querySelectorAll<HTMLElement>('.rotation-seat')) attr(row, 'aria-disabled', this.management ? String(disabled) : undefined);
     this.drag?.update();
   }
@@ -177,7 +231,7 @@ export class ListeningOrder {
     text(this.empty, view ? 'No participants have joined.' : 'Loading listening order…');
     prop(this.empty, 'hidden', everyone.length > 0); prop(this.list, 'hidden', !everyone.length);
     const people = everyone.slice(0, this.seatsShown(everyone.length)); const hidden = everyone.length - people.length;
-    prop(this.help, 'hidden', !this.management || people.length < 2);
+    prop(this.help, 'hidden', !this.management || !people.length);
     const turnFirst = this.mobile || this.display;
     const key = JSON.stringify([people, hidden, view?.current?.id, view?.next?.id, this.me?.id, this.mobile, this.display]);
     if (key !== this.key) {
@@ -190,13 +244,15 @@ export class ListeningOrder {
         let nodes = this.rows.get(person.id); if (!nodes) { nodes = new ViewNodes(); this.rows.set(person.id, nodes); } const v = nodes;
         const current = person.id === view?.current?.id; const me = person.id === this.me?.id;
         const next = !current && person.id === view?.next?.id;
-        const row = v.el('row', 'li', undefined, `rotation-seat${current ? ' is-current' : ''}${me ? ' is-you' : ''}${next ? ' is-next' : ''}`);
+        const row = v.el('row', 'li', undefined, `rotation-seat${current ? ' is-current' : ''}${me ? ' is-you' : ''}${next ? ' is-next' : ''}${person.turnsPaused ? ' turns-paused' : ''}`);
         attr(row, 'data-person-id', person.id); attr(row, 'aria-current', current ? 'step' : undefined);
-        attr(row, 'aria-label', `${person.nickname}${current ? ', current turn' : next ? ', up next' : ''}${me ? ', you' : ''}`);
+        attr(row, 'aria-label', `${person.nickname}${current ? ', current turn' : next ? ', up next' : person.turnsPaused ? ', turns paused' : ''}${me ? ', you' : ''}`);
         attr(row, 'data-focus-key', `person-${person.id}`); attr(row, 'tabindex', this.management ? '0' : undefined);
-        attr(row, 'aria-roledescription', this.management ? 'draggable participant' : undefined);
+        attr(row, 'role', this.management ? 'button' : undefined);
+        attr(row, 'aria-haspopup', this.management ? 'dialog' : undefined);
         attr(row, 'aria-describedby', this.management ? this.help.id : undefined);
-        const name = v.el('name', 'strong', person.nickname); prop(name, 'title', person.nickname);
+        const name = v.el('name', 'strong', person.nickname);
+        prop(row, 'title', `${person.nickname}${person.turnsPaused ? ' · Turns paused' : ''}${this.management ? ' · Click for turn actions or drag to reorder' : ''}`);
         const image = v.get('avatar', () => ({ key: '', node: avatar(person) }));
         const imageKey = JSON.stringify(person); if (image.key !== imageKey) { image.key = imageKey; image.node = avatar(person); }
         // The light sits first, behind the avatar and name; it is kept, mid-motion, across updates.

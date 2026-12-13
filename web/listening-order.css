@@ -18,6 +18,8 @@
   .rotation-seat:not(.is-current):not(.is-next):not(.is-you) { opacity:.55; }
   .rotation-seat.is-you { border-color:var(--accent); }
   .rotation-seat.is-next { background:#2c2b20; border-color:var(--accent); opacity:.85; }
+  .rotation-seat.turns-paused { border-style:dashed; }
+  .rotation-seat.turns-paused strong::before { content:''; display:inline-block; width:.55em; height:.8em; margin-right:.4em; border-inline:.18em solid currentColor; }
   /* The card marks the turn; the spectrum appears only during confirmed playback. */
   .rotation-seat.is-current { isolation:isolate; background:#1f2c1c; border-color:#829b6e; }
   .order-trace { display:none; position:absolute; inset:-1px; width:calc(100% + 2px); height:calc(100% + 2px); overflow:hidden; border-radius:inherit; pointer-events:none; }

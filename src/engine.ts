@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AppError, AUTO_REVEAL_FRACTION, roomSchema, type Role, type Room, type State, type View, type CatalogueProvider, type CatalogueBrowse, type PlaybackProgress, type PlaybackSettings, type Track, type ListeningOrderView, type UserProfile, type AutoplayTarget, type AutoplayMode, type AutoplaySettings, type RoomLogoView } from './model.js';
+import { AppError, AUTO_REVEAL_FRACTION, roomSchema, type Role, type Room, type State, type View, type CatalogueProvider, type CatalogueBrowse, type PlaybackProgress, type PlaybackSettings, type Track, type ListeningOrderView, type UserProfile, type AutoplayTarget, type AutoplayMode, type AutoplaySettings, type RoomLogoView, type TurnAction } from './model.js';
 import type { Store } from './store.js';
 import type { PlaybackAdapter, Upcoming } from './playback.js';
 import type { SavedSelection } from './preparations.js';
@@ -218,7 +218,7 @@ export class Engine extends EventEmitter {
    * turn, or stop of the successor. Its seat follows the committed song, not a later preference. */
   async transition(previous: string, next: Upcoming, adopt: (id: string) => Promise<Track | undefined>,
     available: () => boolean, record: (id: string) => Promise<void>) {
-    await this.audio(async () => {
+    const fallback = await this.audio(async () => {
       const eligible = (room: Room) => this.live && this.ready && room.playback?.id === previous && room.playback.status === 'playing';
       if (!eligible(this.room())) return;
       const id = randomUUID();
@@ -226,7 +226,14 @@ export class Engine extends EventEmitter {
       if (!track) return;
       const epoch = this.invalidationEpoch;
       const present = (room: Room) => available() && room.participants.some(p => p.id === next.participantId && p.userId === next.userId);
+      // MA may already have buffered this item when its owner was paused.
+      // Stop only after verifying ownership; never take the song from their list.
+      const paused = this.room().participants.some(p => p.id === next.participantId && p.turnsPaused);
       try {
+        if (paused) {
+          await this.adapter.control('stop');
+          return await this.commitCompletion(previous);
+        }
         if (!present(this.room())) throw new AppError(409, 'The playlist owner changed.');
         await record(id);
         await this.transaction(async state => {
@@ -239,13 +246,14 @@ export class Engine extends EventEmitter {
         }, true);
       } catch {
         // The new audio was confirmed, but cannot be assigned to this room.
-        if (this.storageHealthy) await this.adapter.control('stop').catch(() => {});
+        if (!paused && this.storageHealthy) await this.adapter.control('stop').catch(() => {});
         await this.commitInBackground(room => {
           if (room.playback?.id !== previous) return false;
           room.playback = null;
         }, { stopOnFailure: false });
       }
     });
+    if (fallback) this.startAutoplay(fallback);
   }
   private autoRevealEligible(id?: string) {
     const room = this.state.room; const playback = room?.playback;
@@ -329,21 +337,26 @@ export class Engine extends EventEmitter {
   private expectedPlayback(room: Room, id: string | null): void {
     if ((room.playback?.id ?? null) !== id) throw new AppError(409, 'The playback changed. Review the current track and try again.');
   }
-  private rotate(room: Room): void {
-    const index = room.currentId ? room.active.indexOf(room.currentId) : -1;
-    room.currentId = room.active.length ? room.active[(index + 1) % room.active.length]! : null;
+  private rotate(room: Room, target = this.nextId(room)): void {
+    room.currentId = target;
     room.turnId = randomUUID(); room.playback = null;
   }
   /** Public names by participant ID; never credentials or selections. */
   private people(room: Room) {
-    const people = new Map(room.participants.map(({ id, nickname, userId }) => {
+    const people = new Map(room.participants.map(({ id, nickname, userId, turnsPaused }) => {
       const avatarUrl = userId ? this.pictureForUser?.(userId) : undefined;
-      return [id, { id, nickname, ...(avatarUrl ? { avatarUrl } : {}) }];
+      return [id, { id, nickname, ...(avatarUrl ? { avatarUrl } : {}), ...(turnsPaused ? { turnsPaused } : {}) }];
     }));
     return (id: string | null) => id ? people.get(id) ?? null : null;
   }
+  /** Start just after the current seat, even when it has just been paused. */
+  private following(room: Room) {
+    const start = room.active.indexOf(room.currentId ?? '') + 1;
+    const paused = new Set(room.participants.filter(p => p.turnsPaused).map(p => p.id));
+    return [...room.active.slice(start), ...room.active.slice(0, start)].filter(id => !paused.has(id));
+  }
   private nextId(room: Room) {
-    return room.currentId && room.active.length ? room.active[(room.active.indexOf(room.currentId) + 1) % room.active.length]! : null;
+    return this.following(room)[0] ?? null;
   }
   listeningOrder(): ListeningOrderView {
     const room = this.room(); const person = this.people(room);
@@ -362,10 +375,11 @@ export class Engine extends EventEmitter {
     const room: Room = idle ? { ...stored, playback: { ...stored.playback!, status: 'stopped' } } : stored;
     if (role.kind === 'participant') this.participant(role.credential, room);
     const person = this.people(room);
+    const following = this.following(room);
     const base: View = { epoch: this.epoch, connected: this.ready, roomId: room.id, logo: this.roomLogo?.() ?? null,
       playbackAvailable: this.playbackAvailable, playbackStatus: this.playbackStatus(room),
       ...(role.kind !== 'display' && this.catalogue?.configured ? { output: this.catalogue.output } : {}),
-      revision: room.revision, turnId: room.turnId, current: person(room.currentId), next: person(this.nextId(room)),
+      revision: room.revision, turnId: room.turnId, current: person(room.currentId), next: person(following[0] ?? null),
       rotation: room.active.map(id => person(id)!), // Names/order only, never selections or credentials.
       ...(role.kind !== 'display' && this.adapter.issue ? { playbackIssue: this.adapter.issue,
         ...(this.adapter.problem ? { playbackProblem: { ...this.adapter.problem } } : {}) } : {}) };
@@ -393,11 +407,11 @@ export class Engine extends EventEmitter {
         ? { revealed: true, track } : { revealed: false } };
     }
     const me = this.participant(role.credential, room); const myTurn = room.currentId === me.id;
-    const seat = room.active.indexOf(me.id); const currentSeat = room.active.indexOf(room.currentId ?? '');
+    const turnsUntil = me.turnsPaused ? null : myTurn ? 0 : following.indexOf(me.id) + 1;
     return { ...base, me: person(me.id)!, myTurn, catalogue: this.catalogueState, secretPlayback: room.secretPlayback?.enabled !== false,
       songEnd: (room.autoplay ?? defaultAutoplay).mode,
       ...(this.userForSession ? { user: this.userForSession(role.credential) } : {}),
-      position: { seat: seat + 1, total: room.active.length, turnsUntil: (seat - currentSeat + room.active.length) % room.active.length },
+      position: { seat: room.active.indexOf(me.id) + 1, total: room.active.length, turnsUntil },
       ...(myTurn ? { ownPlayback: structuredClone(room.playback), progress: this.progress(room, true), volume: this.adapter.volume } : {}) };
   }
   private playbackStatus(room: Room): NonNullable<View['playbackStatus']> {
@@ -474,11 +488,46 @@ export class Engine extends EventEmitter {
       const check = (room: Room) => {
         if (credential !== undefined) this.current(credential, turnId, room);
         if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Refresh your view and try again.');
-        if (!room.currentId) throw new AppError(409, 'No participants have joined yet.');
+        if (!room.currentId) throw new AppError(409, 'No participant is taking turns.');
       };
       await this.inspect(check);
       await this.adapter.control('stop');
       await this.transaction(async state => { const room = this.room(state); check(room); this.rotate(room); });
+    }));
+  }
+  /** A host changes the turn or a seat's eligibility, never the saved order. */
+  async manageTurn(id: string, action: TurnAction, turnId: string, revision: number): Promise<void> {
+    return operation('manage-turn', () => this.audio(async () => {
+      const endsTurn = await this.inspect(room => {
+        this.expected(room, revision);
+        if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Review the listening order.');
+        const person = room.participants.find(p => p.id === id);
+        if (!person) throw new AppError(404, 'Participant not found.');
+        if (Boolean(person.turnsPaused) !== (action === 'resume')) throw new AppError(409, 'Review this participant’s turn status.');
+        if (action === 'give' && room.currentId === id) throw new AppError(409, 'It is already their turn.');
+        return action === 'give' || room.currentId === id;
+      });
+      if (endsTurn) await this.adapter.control('stop');
+      const applied = await this.transaction(async state => {
+        const room = this.room(state);
+        if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Review the listening order.');
+        const person = room.participants.find(p => p.id === id);
+        // A waiting listener may have been removed while the speaker was stopping.
+        if (!person) {
+          if (endsTurn) room.playback = null;
+          return false;
+        }
+        if (action === 'give') this.rotate(room, id);
+        else if (action === 'pause') {
+          person.turnsPaused = true;
+          if (room.currentId === id) this.rotate(room);
+        } else {
+          delete person.turnsPaused;
+          if (!room.currentId) this.rotate(room, id);
+        }
+        return true;
+      });
+      if (!applied) throw new AppError(409, 'The participant left the listening order.');
     }));
   }
   async remove(id: string, revision: number): Promise<void> {
@@ -660,27 +709,28 @@ export class Engine extends EventEmitter {
       room.playback.revealed = true;
     }, true);
   }
+  private canComplete(playbackId: string) {
+    const room = this.state.room;
+    return this.ready && room && room.playback?.id === playbackId && room.playback.turnId === room.turnId && room.playback.status === 'playing';
+  }
+  /** Audio lane held, owned playback already stopped. */
+  private commitCompletion(playbackId: string) {
+    return this.serial(async () => {
+      if (!this.canComplete(playbackId)) return;
+      const state = structuredClone(this.state); const room = state.room!;
+      if (room.autoplay?.mode === 'same-participant') this.rotate(room, room.currentId);
+      else this.rotate(room);
+      room.revision++;
+      if (!await this.commit(state, { stopOnFailure: false })) throw new AppError(503, 'Completion state could not be saved.');
+      return this.autoplayTarget(room);
+    });
+  }
   async complete(playbackId: string): Promise<void> {
     // No-op for stale, duplicated, paused, stopped, or recovered completion events.
     const next = await this.audio(async () => {
-      const eligible = () => {
-        const room = this.state.room;
-        return this.ready && room && room.playback?.id === playbackId && room.playback.turnId === room.turnId && room.playback.status === 'playing';
-      };
-      if (!await this.serial(async () => eligible())) return;
+      if (!await this.serial(async () => this.canComplete(playbackId))) return;
       await this.adapter.control('stop');
-      return this.serial(async () => {
-        if (!eligible()) return;
-        const state = structuredClone(this.state); const room = state.room!;
-        if (room.autoplay?.mode === 'same-participant') {
-          // Keep the seat/order, but invalidate actions and delayed starts from the finished song.
-          room.turnId = randomUUID(); room.playback = null;
-        } else this.rotate(room);
-        room.revision++;
-        // The song was already stopped above.
-        if (!await this.commit(state, { stopOnFailure: false })) throw new AppError(503, 'Completion state could not be saved.');
-        return this.autoplayTarget(state.room!);
-      });
+      return this.commitCompletion(playbackId);
     });
     // Only a natural ending starts another song; Finish, Skip and Pass never do.
     if (next) this.startAutoplay(next);

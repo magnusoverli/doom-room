@@ -12,7 +12,7 @@ People join the Doom Room from their phones, prepare private track selections, a
 
 ## What it does
 
-- **Take turns:** choose your name and four-digit PIN, see who is up next, and let the host arrange the listening order.
+- **Take turns:** choose your name and four-digit PIN and see who is up next. The host can arrange the listening order, give someone the turn or pause their turns while they’re away.
 - **Browse music:** search artists, albums, and tracks across the sources configured in Music Assistant.
 - **Prepare privately:** save and reorder selections, upload a track, and return to the same private list on later visits.
 - **Play and reveal:** the current participant controls playback and can reveal track details on the shared display, or the host can switch off secret playback to show them as each song starts.

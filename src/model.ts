@@ -48,6 +48,7 @@ const persistedAutoplaySchema = z.union([autoplaySettingsSchema,
 
 const participantSchema = z.object({
   id: z.string().uuid(), nickname: z.string(), credentialHash: z.string(), userId: z.string().uuid().optional(),
+  turnsPaused: z.boolean().optional(),
 }).strict();
 const roomShape = z.object({
   id: z.string().uuid(),
@@ -67,21 +68,23 @@ function validPlacement(room: z.infer<typeof roomShape>, placements: string[]) {
   const ids = room.participants.map(person => person.id);
   const users = room.participants.flatMap(person => person.userId ? [person.userId] : []);
   return new Set(users).size === users.length && new Set(ids).size === ids.length && new Set(placements).size === placements.length && ids.length === placements.length &&
-    placements.every(id => ids.includes(id)) && (!room.currentId || room.active.includes(room.currentId)) &&
+    placements.every(id => ids.includes(id)) && (room.currentId
+      ? room.participants.some(person => person.id === room.currentId && !person.turnsPaused)
+      : room.participants.every(person => person.turnsPaused)) &&
     (!room.playback || Boolean(room.currentId && room.playback.turnId === room.turnId));
 }
-export const roomSchema = roomShape.refine(room => validPlacement(room, room.active) &&
-  Boolean(room.currentId) === Boolean(room.active.length), 'Invalid persistent turn state.');
+export const roomSchema = roomShape.refine(room => validPlacement(room, room.active), 'Invalid persistent turn state.');
 export const stateSchema = z.object({ schema: z.literal(3), room: roomSchema.nullable() }).strict();
 export type State = z.infer<typeof stateSchema>;
 export type Room = z.infer<typeof roomSchema>;
 export type Role = { kind: 'host' } | { kind: 'display' } | { kind: 'participant'; credential: string };
 
-export type Person = { id: string; nickname: string; avatarUrl?: string };
+export type Person = { id: string; nickname: string; avatarUrl?: string; turnsPaused?: boolean };
+export type TurnAction = 'give' | 'pause' | 'resume';
 export type UserProfile = Person & { pinRequired: boolean; deletionPending?: boolean };
 export type UserDirectory = { users: UserProfile[]; current: UserProfile | null };
 export type ListeningOrderView = { epoch?: string; roomId: string | null; revision: number; current: Person | null; next: Person | null; rotation: Person[]; playbackStatus: NonNullable<View['playbackStatus']> };
-export type RotationPosition = { seat: number; total: number; turnsUntil: number };
+export type RotationPosition = { seat: number; total: number; turnsUntil: number | null };
 export type VolumeState = { available: boolean; level: number | null; revision?: string; pending?: boolean; generation?: number };
 /** Public output identity/health only; never a queue payload or current recording. */
 export type OutputState = { name: string | null; state: 'none' | 'checking' | 'ready' | 'unavailable' | 'unconfirmed' | 'recovery' | 'incompatible'; checkedAt: number | null; reason?: 'unsupported-schema' };

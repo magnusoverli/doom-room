@@ -72,6 +72,18 @@ test('HTTP cookies, input validation, role privacy, and filtered/revocable event
   let hostView = await json('/api/host/state');
    assert.equal('phase' in hostView, false); assert.equal(hostView.current?.id, alex.state.me!.id);
   assert.equal('waiting' in hostView, false);
+  const turnAction = (action: string) => ({ id: sam.state.me!.id, action, turnId: hostView.turnId, revision: hostView.revision });
+  assert.equal((await request('/api/host/turn', turnAction('pause'), '', 'https://evil.example')).status, 403);
+  assert.equal((await request('/api/host/turn', turnAction('remove'))).status, 400);
+  const pause = turnAction('pause');
+  hostView = await json('/api/host/turn', pause);
+  assert.equal(hostView.next?.id, alex.state.me!.id);
+  assert.equal((await json('/api/participant/state', undefined, sam.cookie)).me?.turnsPaused, true);
+  assert.equal((await request('/api/host/turn', pause)).status, 409);
+  hostView = await json('/api/host/turn', turnAction('resume'));
+  hostView = await json('/api/host/turn', turnAction('give'));
+  assert.equal(hostView.current?.id, sam.state.me!.id);
+  hostView = await json('/api/host/turn', { ...turnAction('give'), id: alex.state.me!.id });
   for (const path of ['/api/host/admit', '/api/host/start', '/api/host/create', '/api/host/end', '/api/host/invitation', '/api/display/auth']) assert.equal((await request(path, { revision: hostView.revision })).status, 404);
   const turnId = hostView.turnId!;
   // Open event streams before playback: these bytes, not just DOM visibility, must be filtered.

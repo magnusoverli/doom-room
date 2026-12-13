@@ -255,10 +255,11 @@ export class Playback {
     const stopping = Boolean(ui.pending && ui.pending === playback?.id);
     const personInfo = v.el('person-info', 'div');
     const status = !online || view.playbackStatus === 'unavailable' ? 'Unavailable' : stopping ? 'Stopping…'
+      : !view.current && view.rotation?.length ? 'Resume a participant to continue'
       : playback?.status === 'stopped' ? `Stopped · ${view.current?.nickname ?? 'The participant'} keeps the turn`
       : playback?.status === 'playing' ? 'Playing' : playback?.status === 'paused' ? 'Paused' : 'Choosing a song';
     // Never read ownPlayback, nowPlaying or any recording metadata in this variant.
-    children(personInfo, v.el('current-name', 'h2', view.current?.nickname ?? 'Waiting for participants'), view.output && this.output);
+    children(personInfo, v.el('current-name', 'h2', view.current?.nickname ?? (view.rotation?.length ? 'All turns paused' : 'Waiting for participants')), view.output && this.output);
     const record = v.get('record', () => { const node = vinyl(); node.classList.add('room-record'); return node; });
     const cover = v.el('cover', 'div', undefined, 'mini-record host-record'); children(cover, record);
     children(livePerson, cover, personInfo);
@@ -304,7 +305,7 @@ export class Playback {
     details.update({ title: preview?.title, artist: preview?.artist, album: preview?.album, output: outputCaption(view.output, online),
       next: next?.title, error: state.error || (!online ? roomMessages.connectionLost : !view.connected ? roomMessages.unavailable : undefined) });
     const now = v.el('now', 'div', undefined, 'private-now-playing');
-    const track = v.el('track', 'div'); const title = v.el('title', 'h2', preview?.title ?? (view.myTurn ? 'Choose a song' : 'Waiting for your turn'));
+    const track = v.el('track', 'div'); const title = v.el('title', 'h2', preview?.title ?? (view.myTurn ? 'Choose a song' : view.me?.turnsPaused ? 'Your turns are paused' : 'Waiting for your turn'));
     prop(title, 'title', title.textContent!);
     const artist = v.el('artist', 'div', undefined, 'artist-credit');
     const credit = v.el('credit', 'p', preview?.artist ?? 'Search or use your list.', 'artist'); prop(credit, 'title', credit.textContent!);
@@ -321,7 +322,7 @@ export class Playback {
     const privacy = playback ? !secret || playback.revealed && view.ownPlayback?.revealed ? 'Visible on room display' : playback.revealed ? 'Revealing…' : 'Hidden on room display' : next ? 'First saved selection' : 'Your player';
     const turnReady = Boolean(view.myTurn && !playback && !starting && online && view.connected && !state.error);
     const notice = state.error ? 'Action failed · tap details' : !online ? 'Connection lost' : !view.connected ? 'Player unavailable'
-      : !view.myTurn ? 'Waiting for turn' : turnReady ? next ? 'Your turn · play your pick' : 'Your turn · choose a song' : '';
+      : view.me?.turnsPaused ? 'Your turns are paused' : !view.myTurn ? 'Waiting for turn' : turnReady ? next ? 'Your turn · play your pick' : 'Your turn · choose a song' : '';
     card.classList.toggle('is-turn-ready', turnReady);
     card.classList.toggle('is-waiting', !view.myTurn);
     const mobileNotice = v.el('mobile-notice', 'span', undefined, 'player-mobile-only player-mobile-notice');
@@ -370,13 +371,13 @@ export class Playback {
     const room = !online ? 'Connection lost' : !view.connected || view.playbackStatus === 'unavailable' ? 'Player unavailable'
       : view.playbackStatus === 'playing' ? 'Playing' : view.playbackStatus === 'paused' ? 'Paused' : 'Choosing a song';
     const head = v.el('waiting-head', 'div', undefined, 'player-waiting-head');
-    const whose = v.el('waiting-turn', 'p', view.current ? `${view.current.nickname}’s turn` : 'Waiting for people to join', 'player-waiting-turn');
+    const whose = v.el('waiting-turn', 'p', view.current ? `${view.current.nickname}’s turn` : 'All turns paused', 'player-waiting-turn');
     prop(whose, 'title', whose.textContent!);
     const status = v.el('waiting-status', 'span', view.current || !online ? room : '', 'player-waiting-status');
     attr(status, 'data-state', !online || !view.connected ? 'problem' : view.playbackStatus ?? 'idle');
     children(head, whose, status);
     const until = view.position?.turnsUntil;
-    const distance = v.el('waiting-distance', 'p', until === 1 ? 'You’re next' : until ? `You’re up in ${until} turns` : '', 'player-waiting-distance');
+    const distance = v.el('waiting-distance', 'p', view.me?.turnsPaused ? 'Your turns are paused' : until === 1 ? 'You’re next' : until ? `You’re up in ${until} turns` : '', 'player-waiting-distance');
     const pick = state.firstSelection;
     const next = v.el('waiting-pick', 'p', undefined, 'player-waiting-pick');
     children(next, pick && v.el('waiting-pick-label', 'span', 'Next pick', 'player-waiting-label'),

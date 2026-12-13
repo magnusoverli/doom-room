@@ -25,7 +25,7 @@ export function publicStageText(view: View | undefined, online: boolean): { titl
     return { title: track?.title ?? 'Track details hidden.', hint: '' };
   }
   if (state === 'unavailable') return { title: 'Playback unavailable.', hint: online ? 'Waiting for a reliable playback update.' : 'Reconnecting to the room…' };
-  return { title: 'Nothing playing.', hint: view.current ? '' : 'Scan the QR code to join the Doom Room.' };
+  return { title: 'Nothing playing.', hint: view.current ? '' : view.rotation?.length ? 'All turns paused.' : 'Scan the QR code to join the Doom Room.' };
 }
 
 export function publicStreamDetails(view: View, online: boolean) {
