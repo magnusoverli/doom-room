@@ -5,8 +5,8 @@
 ## Save and arrange
 
 - **Add to list** saves the selected recording and its verified equivalent sources. The next choice is at the top.
-- Drag a song’s row to reorder the list; on a touch screen, press and hold the song first. Dragging a choice to the top makes it the next pick without playing it.
-- The **✕** on a row moves the choice to **Removed**, shown below the upcoming tracks in the playlist’s scrolling area. Choose **Add back** to restore it.
+- Drag a song’s row to reorder the list; on a touch screen, press and hold the song first, or on a phone drag its handle (**⠿**) straight away. Dragging a choice to the top makes it the next pick without playing it.
+- The **✕** on a row moves the choice to **Removed**, shown below the upcoming tracks. **Undo**, offered for a few seconds at the bottom of the screen, puts it back in its old place; after that, **Add back** under **Removed** restores it at the end of the list.
 - The **⇄** on a catalogue row opens the album's songs, with the current one marked **In your list**. The chosen song takes the same place in your playlist. The old song leaves the list; if it was played before, its history stays in **Previously played**. Album choices need Music Assistant.
 - For an uploaded song, **⇄** opens a dialog to upload and review a new file instead. Choose **Replace song** to save it in the same position. The original stays in **Removed**, or **Previously played** if it has history, and its file is kept for separate deletion. Upload replacements work even while Music Assistant or the original file is unavailable. See [uploaded audio](uploaded-audio.md#replace-an-uploaded-song).
 - **Clear list** beside **Your playlist** starts again from scratch. After you confirm, it removes every upcoming song and the whole history (**Previously played** and **Removed**), and permanently deletes your uploaded songs. It can't be undone. Your place in the listening order is kept, and an uploaded song that is playing must stop or finish first. The button appears only when there is something to clear.

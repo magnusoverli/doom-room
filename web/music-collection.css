@@ -19,6 +19,18 @@
   .list-search-open,.search-sheet-done,.search-sheet-toast,.search-clear,.search-form > .search-icon,
   .browse-heading,.album-add,.catalogue-results .result-number,.catalogue-results .result-meta { display:none; }
   .catalogue-results :is(.catalogue-action-icon,.catalogue-action-short) { display:none; }
+  /* Phones only: the drag handle in place of the song's number. */
+  .saved-grip { display:none; }
+  /* Undo after ✕, at the bottom of the screen for a few seconds. */
+  .list-undo:not([hidden]) {
+    display:flex; align-items:center; gap:8px; position:fixed; z-index:26; left:var(--workspace-gutter); right:var(--workspace-gutter);
+    bottom:calc(16px + env(safe-area-inset-bottom,0px)); width:auto; max-width:480px; margin:0 auto; padding:4px 4px 4px 16px;
+    border:1px solid #4a6040; border-radius:12px; background:#1f2c22; box-shadow:0 4px 24px #0008; color:var(--text);
+  }
+  .list-undo-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; line-height:1.25rem; }
+  .list-undo .list-undo-action { flex:none; min-height:44px; padding:0 14px; border:0; background:transparent; color:var(--accent); font-size:.9375rem; font-weight:600; }
+  .list-undo .list-undo-action:hover:not(:disabled) { filter:none; text-decoration:underline; }
+  body[data-music-search='open'] .list-undo { display:none; }
 
   @media(min-width:1100px) {
     .music-workspace.workspace-grid { grid-template-columns:minmax(0,1fr); grid-template-areas:'player' 'collection'; }
@@ -51,7 +63,7 @@
   }
 
   @media(max-width:1099px) {
-    #music-collection .saved-track .result-identity strong { font-size:1.125rem; }
+    #music-collection .saved-track .result-identity strong { font-size:1rem; }
     #music-collection { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--radius-panel); background:var(--panel); }
     /* An ordinary card in the page. Search opens as a sheet in its place. */
     #music-collection > .preparation-list { position:relative; top:auto; z-index:auto; width:100%; padding:6px 14px 12px; border:0; border-bottom:1px solid var(--line); border-radius:13px 13px 0 0; background:var(--panel); box-shadow:none; max-height:none; overflow:visible; }
@@ -84,10 +96,20 @@
     #music-collection .saved-track .result-identity { display:flex; min-width:0; gap:8px; }
     #music-collection .saved-track .result-artwork { width:32px; height:32px; flex-basis:32px; }
     #music-collection .saved-track .result-identity > div:last-child { min-width:0; }
-    #music-collection .saved-track strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; line-height:20px; }
+    /* Titles take up to two lines, so long ones stay readable; the line below keeps to one. */
+    #music-collection .saved-track strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-size:.875rem; line-height:20px; }
     #music-collection .saved-track p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.75rem; line-height:18px; }
     #music-collection .saved-next-label,#music-collection .saved-source { display:none; }
     #music-collection .saved-actions { grid-column:3; justify-content:flex-end; gap:4px; margin:0; }
+    /* Upcoming songs show a drag handle instead of their number: the list reads top to bottom. Its touch area
+       reaches into the card's padding, the gap and the row's full height, and never scrolls the page. */
+    #music-collection ol.saved-tracks > .saved-track > .saved-number { display:none; }
+    #music-collection ol.saved-tracks > .saved-track > .saved-grip {
+      display:flex; align-items:center; justify-content:center; align-self:stretch; margin:-6px -8px -6px -14px; padding:6px 8px 6px 14px;
+      color:var(--muted); cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none;
+    }
+    #music-collection ol.saved-tracks > .saved-track > .saved-grip svg { width:10px; height:16px; }
+    #music-collection ol.saved-tracks:not(.is-reorderable) > .saved-track > .saved-grip { visibility:hidden; }
     /* Upcoming rows' actions consume half the 8px grid gutter and keep just 2px between the full 44px
        touch targets, giving the song copy 6px more. */
     #music-collection .list-body > ol.saved-tracks > .saved-track > .saved-actions { flex-wrap:nowrap; gap:2px; margin-left:-4px; }
@@ -174,7 +196,7 @@
     #music-collection .catalogue-results :is(.result-artist,.result-full) { display:none; }
     #music-collection .catalogue-results .result-meta:not(:empty) { display:block; }
     #music-collection .catalogue-results .result-number { display:block; flex:0 0 1.5rem; color:var(--muted); font-size:.8125rem; font-variant-numeric:tabular-nums; text-align:right; }
-    #music-collection .catalogue-results .result-identity strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.9375rem; line-height:1.25rem; }
+    #music-collection .catalogue-results .result-identity strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-size:.9375rem; line-height:1.25rem; }
     #music-collection .catalogue-results .result-identity p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.8125rem; line-height:1.125rem; }
     #music-collection .catalogue-results .row-actions { flex-wrap:nowrap; gap:8px; }
     /* The player's compact icon-over-caption layout, entirely inside each button. Inherit the shared

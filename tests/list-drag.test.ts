@@ -111,6 +111,19 @@ test('unrelated touch ends cannot drop a held row and row controls do not start 
   t.mock.timers.tick(350); assert.equal(f.drag.busy, false); assert.deepEqual(f.commits, []);
 });
 
+test('the handle picks a song up at once, so even a short move drags it instead of scrolling', t => {
+  const f = fixture(t);
+  // The test DOM matches selectors by tag, so the handle's tag is its selector.
+  const handle = new Element('[data-drag-handle]', 120, 60); handle.parent = f.rows[2];
+  f.send('touchstart', { touches: [{}], changedTouches: [{ identifier: 0, clientX: 20, clientY: 150 }] }, handle);
+  assert.equal(f.list.classList.has('is-sorting'), true, 'No hold.');
+  assert.equal(f.touch('touchmove', 153).defaultPrevented, true);
+  f.touch('touchmove', 30);
+  assert.equal(f.touch('touchend', 30).defaultPrevented, true);
+  assert.deepEqual(f.commits, [{ id: 'c', ids: ['c', 'a', 'b'] }]);
+  assert.equal(f.drag.busy, false);
+});
+
 test('mouse dragging still captures, previews, and saves on release', t => {
   const f = fixture(t); f.pointer('pointerdown', 'mouse');
   assert.equal(f.list.captureRequests, 1);

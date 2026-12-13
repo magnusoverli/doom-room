@@ -1,5 +1,6 @@
 /** Reorders the playlist by dragging a song's row. A mouse starts after a short move;
- * touch starts after a press-and-hold, so an ordinary swipe still scrolls.
+ * touch starts after a press-and-hold, so an ordinary swipe still scrolls, or at once on the row's
+ * handle ([data-drag-handle]), which never scrolls (touch-action:none).
  * Only the drop is saved: the preview moves rows with transforms and never reorders
  * the DOM, which the playlist owns. */
 type Slot = { node: HTMLElement; id: string; top: number; height: number };
@@ -73,13 +74,16 @@ export class ListDrag {
     const touch = event.changedTouches[0]; if (!touch) return;
     const drag = this.start(event.target, touch.identifier, touch.clientX, touch.clientY, true);
     if (!drag) return;
-    drag.hold = setTimeout(() => {
-      if (this.drag !== drag || drag.active) return;
-      if (!this.options.enabled()) { this.clear(); return; }
-      try { navigator.vibrate?.(12); } catch { /* Optional feedback. */ }
-      this.begin(drag);
-    }, holdMs);
+    if (event.target instanceof Element && event.target.closest('[data-drag-handle]')) { this.pickUp(drag); return; }
+    drag.hold = setTimeout(() => { if (this.drag === drag && !drag.active) this.pickUp(drag); }, holdMs);
   };
+
+  /** Touch: the song lifts, with a short buzz where supported. */
+  private pickUp(drag: Drag) {
+    if (!this.options.enabled()) { this.clear(); return; }
+    try { navigator.vibrate?.(12); } catch { /* Optional feedback. */ }
+    this.begin(drag);
+  }
 
   private start(target: EventTarget | null, pointer: number, x: number, y: number, touch: boolean) {
     if (this.drag || !this.options.enabled()) return;

@@ -9,6 +9,9 @@
 - On phones, a **Your turn** bar appears at the bottom of the screen when your turn starts while search covers the player or you have scrolled past it, with **Play pick** for your next song.
 - With an empty playlist on your turn, the phone player offers **Find song**, which opens search, instead of a disabled **Play pick**.
 - In search results, **Play** now sits to the left of **Add** during your turn, so **Add** keeps its place at the end of the row.
+- Removing a song from your playlist with **✕** now offers **Undo** for a few seconds, which puts the song back in its place.
+- On phones, a handle at the start of each playlist song lets you drag it straight away; press and hold still works.
+- On phones, long song titles in the playlist and in search results take up to two lines instead of being cut off.
 
 ## [2.1.19] — 2026-12-13
 

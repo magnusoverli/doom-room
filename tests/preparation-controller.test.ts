@@ -159,6 +159,18 @@ test('a double tap is one queued change', async t => {
   assert.deepEqual([...f.controller.added], ['one']); assert.equal(f.calls.length, 2);
 });
 
+test('removing a song again after Undo is a new change, while a double tap on Undo is still one', async t => {
+  const f = fixture(t); await f.start(savedView(['a', 'b', 'c']));
+  void f.controller.edit('remove', { entryId: 'b' }, 'b');
+  void f.controller.edit('restore', { entryId: 'b', beforeId: 'c' }, 'b');
+  assert.deepEqual(order(f.controller), ['a', 'b', 'c'], 'Undo puts the song back in its place at once.');
+  void f.controller.edit('remove', { entryId: 'b' }, 'b');
+  assert.deepEqual(order(f.controller), ['a', 'c']);
+  void f.controller.edit('restore', { entryId: 'b', beforeId: 'c' }, 'b'); void f.controller.edit('restore', { entryId: 'b', beforeId: 'c' }, 'b');
+  assert.deepEqual(order(f.controller), ['a', 'b', 'c']);
+  assert.deepEqual(f.controller.queued.map(item => item.path), ['remove', 'restore', 'remove', 'restore']);
+});
+
 test('a lost reply is resent with the same operation; repeated failures hold the change for Retry or Discard', async t => {
   const f = fixture(t, [0]); await f.start(savedView(['a', 'b']));
   const removed = f.controller.edit('remove', { entryId: 'a' }, 'a');

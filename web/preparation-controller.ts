@@ -189,8 +189,11 @@ export class PreparationController {
     const server = this.server;
     if (!server || this.stalled) return Promise.resolve(false);
     if (!navigator.onLine) { this.error = 'Reconnect before editing. Your saved list is kept.'; this.changed(); return Promise.resolve(false); }
-    // The same request twice (a double tap) is one change.
-    const same = path !== 'move' && this.queue.find(item => item.path === path && JSON.stringify({ ...item.body, operation: undefined }) === JSON.stringify({ ...payload, operation: undefined }));
+    // The same request twice (a double tap) is one change, unless the song changed again in between: removed,
+    // put back with Undo, then removed again is three changes.
+    const body = (edit: Edit) => JSON.stringify({ ...edit, operation: undefined });
+    const index = path === 'move' ? -1 : this.queue.findLastIndex(item => item.path === path && body(item.body) === body(payload));
+    const same = index < 0 || (payload.entryId && this.queue.slice(index + 1).some(item => item.body.entryId === payload.entryId)) ? undefined : this.queue[index];
     if (same) return this.outcome(same.body.operation.id);
     const operation = { id: operationId(), revision: server.revision, issuedAt: Date.now() };
     const item: Pending = { ownerId: server.ownerId, path, body: { operation, ...payload }, title };

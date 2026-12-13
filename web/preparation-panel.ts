@@ -23,6 +23,16 @@ export function searchIcon() {
   svg.innerHTML = '<circle cx="8.5" cy="8.5" r="5.75" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="m13 13 4.5 4.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>';
   return svg;
 }
+/** Phones: six dots in place of a song's number. Touching them picks the song up at once (list-drag.ts);
+ * the rest of the row still drags after a press-and-hold. */
+function dragHandle() {
+  const handle = el('span', undefined, 'saved-grip'); handle.dataset.dragHandle = ''; handle.title = 'Drag to reorder';
+  handle.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 10 16'); svg.setAttribute('fill', 'currentColor');
+  svg.innerHTML = '<circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="14" r="1.5"/>';
+  handle.append(svg); return handle;
+}
 export class PreparationPanel {
   /** Drag-and-drop reordering of the upcoming songs, always available. */
   private drag?: ListDrag;
@@ -50,8 +60,16 @@ export class PreparationPanel {
   private clearer: ClearList;
   /** Swaps a song in place, from its album or a new upload. */
   private replacer: ReplaceTrack;
+  /** After ✕, for a few seconds: Undo puts the song back in its place. Removed keeps it after that. */
+  private undo = el('div', undefined, 'list-undo');
+  private undoText = el('span', undefined, 'list-undo-text');
+  private undoAction = el('button', 'Undo', 'secondary list-undo-action');
+  private removal?: { entryId: string; title: string; following: string[] };
+  private undoTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(private library: PreparationController, private options: Options) {
     this.feedback.setAttribute('role', 'status'); this.feedback.setAttribute('aria-live', 'polite'); this.toast.hidden = true;
+    this.undo.hidden = true; this.undoAction.type = 'button'; this.undoAction.onclick = () => this.undoRemoval();
+    this.undo.append(this.undoText, this.undoAction);
     this.importer = new ListImport({ search: query => options.search(query), changed: () => this.refresh() });
     this.clearer = new ClearList(library, () => { this.feedback.textContent = 'Your playlist and its history were cleared.'; this.focusList(); });
     this.replacer = new ReplaceTrack(library, (from, to) => { this.feedback.textContent = `Replaced ${from} with ${to}.`; }, () => Boolean(options.getView()?.me));
@@ -148,8 +166,8 @@ export class PreparationPanel {
       const collection = this.collection ??= el('div', undefined, 'music-collection');
       collection.id = 'music-collection'; collection.dataset.composition = 'music';
       children(collection, list, search);
-      children(panel, player, this.feedback, collection);
-    } else children(panel, player, this.feedback, list, uploads);
+      children(panel, player, this.feedback, this.undo, collection);
+    } else children(panel, player, this.feedback, this.undo, list, uploads);
     return panel;
   }
   /** Navigate to the list without changing the browse context. */
@@ -176,7 +194,7 @@ export class PreparationPanel {
     if (focused && replacement && document.activeElement === document.body) replacement.focus({ preventScroll: true });
     if (scrollY !== top) window.scrollTo({ top, behavior: 'instant' });
   }
-  stopUploads() { this.uploads.stop(); this.replacer.stop(); this.importer.dispose(); }
+  stopUploads() { this.uploads.stop(); this.replacer.stop(); this.importer.dispose(); this.hideUndo(); }
   updateAddButton(button: HTMLButtonElement) {
     const trackId = button.dataset.preparationTrack!;
     const added = this.library.added.has(trackId);
@@ -194,6 +212,8 @@ export class PreparationPanel {
   }
   private renderList() {
     const library = this.library; const snapshot = library.view;
+    // Put back another way (Add back), not removed after all, or cleared: nothing left to undo.
+    if (this.removal && !snapshot?.removed.some(entry => entry.id === this.removal!.entryId)) this.hideUndo();
     const v = this.nodes;
     const canImport = Boolean(this.options.getView()?.catalogue?.configured);
     const key = JSON.stringify([snapshot, library.loading, library.saving, library.stalled, library.queued.length, library.pending?.title, library.error, library.warning, library.conflict,
@@ -326,6 +346,47 @@ export class PreparationPanel {
     return list;
   }
 
+  /** ✕ removes the song at once and offers Undo, which needs the songs that followed it to find its place. */
+  private removeSong(entry: PreparedEntryView, button: HTMLButtonElement) {
+    // Phones focus a tapped button too; only keyboard focus shows as :focus-visible.
+    const ids = this.library.view?.upcoming.map(item => item.id) ?? []; const keyboard = button.matches(':focus-visible');
+    const saved = this.library.edit('remove', { entryId: entry.id }, entry.title);
+    // Not queued (offline, or a change needs attention first): the song is still in the list.
+    if (!this.library.view?.removed.some(item => item.id === entry.id)) return saved;
+    this.removal = { entryId: entry.id, title: entry.title, following: ids.slice(ids.indexOf(entry.id) + 1) };
+    text(this.undoText, `Removed ${entry.title}`); prop(this.undoText, 'title', `Removed ${entry.title}`);
+    attr(this.undoAction, 'aria-label', `Undo: put ${entry.title} back`);
+    prop(this.undo, 'hidden', false); this.feedback.textContent = `Removed ${entry.title}. Undo puts it back.`;
+    this.keepUndo(8000);
+    // The row and its ✕ are gone: keyboard focus goes to Undo instead of the page.
+    if (keyboard) this.undoAction.focus({ preventScroll: true });
+    return saved;
+  }
+  /** Before the first song that followed it and is still in the list, or last. */
+  private undoRemoval() {
+    const removal = this.removal; const keyboard = this.undoAction.matches(':focus-visible');
+    this.hideUndo(); if (!removal) return;
+    const upcoming = this.library.view?.upcoming ?? [];
+    const beforeId = removal.following.find(id => upcoming.some(entry => entry.id === id)) ?? null;
+    void this.library.edit('restore', { entryId: removal.entryId, beforeId }, removal.title);
+    this.feedback.textContent = `${removal.title} is back in your playlist.`;
+    if (keyboard) [...this.list?.querySelectorAll<HTMLElement>('[data-focus-key]') ?? []]
+      .find(node => node.dataset.focusKey === `remove-${removal.entryId}`)?.focus({ preventScroll: true });
+  }
+  /** Never closes under keyboard focus: it waits until focus moves on. */
+  private keepUndo(delay: number) {
+    clearTimeout(this.undoTimer);
+    this.undoTimer = setTimeout(() => { if (this.undoAction.matches(':focus-visible')) this.keepUndo(2000); else this.hideUndo(); }, delay);
+  }
+  private hideUndo() {
+    clearTimeout(this.undoTimer); this.undoTimer = undefined; this.removal = undefined;
+    if (!this.undo.hidden) {
+      // Focus on Undo would be left on a hidden button; the list keeps it, where the page is.
+      if (this.undo.contains(document.activeElement)) this.list?.focus({ preventScroll: true });
+      prop(this.undo, 'hidden', true);
+    }
+  }
+
   /** Queues a dropped song's new place: before the song that now follows it. The list shows it at once. */
   private move(id: string, ids: string[]) {
     void this.library.edit('move', { entryId: id, beforeId: ids[ids.indexOf(id) + 1] ?? null });
@@ -335,7 +396,7 @@ export class PreparationPanel {
     const library = this.library; const key = JSON.stringify(entry);
     let cached = this.rows.get(entry.id);
     if (!cached || cached.key !== key) {
-      const row = this.row(entry); row.dataset.entryId = entry.id; row.prepend(el('span', '', 'saved-number'));
+      const row = this.row(entry); row.dataset.entryId = entry.id; row.prepend(dragHandle(), el('span', '', 'saved-number'));
       row.querySelector('.result-identity > div:last-child')!.prepend(el('span', 'Your next pick', 'saved-next-label'));
       // Reordering is by dragging the row itself; the row's buttons replace or remove the song.
       const controls = el('div', undefined, 'saved-actions');
@@ -344,7 +405,7 @@ export class PreparationPanel {
         replace.classList.add('saved-replace'); replace.setAttribute('aria-label', `Replace ${entry.title}`); replace.setAttribute('aria-haspopup', 'dialog');
         replace.title = entry.source === 'upload' ? 'Replace with a new audio file' : 'Replace with another song from the album'; controls.append(replace);
       }
-      const remove = this.button('✕', () => library.edit('remove', { entryId: entry.id }, entry.title), true, `remove-${entry.id}`);
+      const remove = this.button('✕', () => this.removeSong(entry, remove), true, `remove-${entry.id}`);
       remove.classList.add('saved-remove'); remove.setAttribute('aria-label', `Remove ${entry.title}`); remove.title = 'Remove from playlist';
       controls.append(remove); row.append(controls);
       cached = { key, element: row }; this.rows.set(entry.id, cached);

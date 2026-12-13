@@ -161,7 +161,7 @@
     .turn-bar-action[hidden] { display:none; }
     .turn-bar-icon { width:1rem; height:1rem; flex-shrink:0; }
     body:has(.turn-bar:not([hidden])) .app-content { padding-bottom:5.5rem; }
-    body:has(.turn-bar:not([hidden])) #music-collection .search-sheet-toast:not([hidden]) { bottom:calc(5rem + env(safe-area-inset-bottom,0px)); }
+    body:has(.turn-bar:not([hidden])) :is(#music-collection .search-sheet-toast,.list-undo):not([hidden]) { bottom:calc(5.375rem + env(safe-area-inset-bottom,0px)); }
     /* Typing: the keyboard needs the room. */
     body:has(input:not([type='range']):focus,textarea:focus,select:focus) .turn-bar { display:none; }
     /* Player failures have a reserved status slot and full text in its sheet. */
