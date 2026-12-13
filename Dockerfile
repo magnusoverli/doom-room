@@ -10,7 +10,7 @@ COPY scripts/build-sendspin.mjs ./scripts/build-sendspin.mjs
 RUN npm run build && npm prune --omit=dev
 
 FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
-ARG BUILD_VERSION=2.1.18
+ARG BUILD_VERSION=2.1.19
 ARG BUILD_ARCH=amd64
 LABEL io.hass.version="$BUILD_VERSION" io.hass.type="app" io.hass.arch="$BUILD_ARCH" \
       org.opencontainers.image.source="https://github.com/magnusoverli/doom-room" \
