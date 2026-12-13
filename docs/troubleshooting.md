@@ -28,9 +28,9 @@ If Settings reports an unsupported API, note the installed MA version/schema and
 
 Open **Settings → Guest access → Test file connection**. Music Assistant must be able to fetch a protected file from the app. Check the suggested address and network reachability; use a verified advanced override only if needed. Also check Music Assistant/speaker readiness and that the file is a [supported format](uploaded-audio.md#supported-formats).
 
-## Playback controls need recovery
+## Playback controls are reconnecting
 
-Open Settings and choose **Recover playback controls**. The app checks ownership before stopping anything and does not restart or advance playback. Once recovery succeeds, the participant can review their selection and explicitly play again. External Music Assistant/speaker actions may have taken over the queue.
+Playback controls reconnect automatically. Check **Settings → Playback** for the speaker status. If you deleted and recreated a group, choose the new group even if its name is unchanged. The current turn is kept. Audio on former group members may continue until stopped in Music Assistant.
 
 ## A private list disappeared
 

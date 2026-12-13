@@ -574,7 +574,9 @@ export class MusicAssistantClient implements MusicAssistantReader {
     return this.queue(playerId);
   }
   async queue(playerId: string): Promise<QueueSnapshot> {
-    const result = queueSchema.safeParse(await this.read('/api', 'player_queues/get_active_queue', { player_id: playerId }));
+    const queue = await this.read('/api', 'player_queues/get_active_queue', { player_id: playerId });
+    if (queue === null) throw new UpstreamError('queue-missing', 502, 'Music Assistant has no active queue for this destination.');
+    const result = queueSchema.safeParse(queue);
     if (!result.success) throw new UpstreamError('unsupported-response', 502, 'The playback queue response is unsupported.');
     if (!result.data.available) throw new UpstreamError('destination-unavailable', 502, 'The playback destination is unavailable.');
     if (result.data.state === 'unknown') throw new UpstreamError('state-unconfirmed', 502, 'Music Assistant could not confirm the speaker’s playback state.');
@@ -641,7 +643,11 @@ export class MusicAssistantClient implements MusicAssistantReader {
     const level = this.isGroup(player) ? player.group_volume : player.volume_level;
     return { available: level !== null && (player.supported_features.includes('volume_set') || player.volume_control !== 'none'), level };
   }
-  async volume(playerId: string): Promise<VolumeState> { return this.volumeState(await this.volumePlayer(playerId)); }
+  async volume(playerId: string, group?: (members: string[]) => void): Promise<VolumeState> {
+    const player = await this.volumePlayer(playerId);
+    if (this.isGroup(player)) group?.(player.group_members);
+    return this.volumeState(player);
+  }
   async pausedDestination(playerId: string, queueId: string): Promise<boolean> {
     const result = z.object({ player_id: z.string(), available: z.boolean(), playback_state: z.enum(['idle', 'paused', 'playing', 'unknown']),
       active_source: z.string().nullable(), active_group: z.string().nullable().optional(), synced_to: z.string().nullable().optional() })

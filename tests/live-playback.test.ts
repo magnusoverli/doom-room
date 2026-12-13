@@ -182,6 +182,98 @@ test('persistent read failures fail closed after bounded retries with a distinct
   assert.equal(f.host().turnId, turn); assert.equal(writes(f).length, before);
 });
 
+test('recovery releases a deleted group only after confirming both missing queue and missing player', async t => {
+  const f = await fixture(60_000); t.after(f.close);
+  f.remote.enableTransfers();
+  const old = f.remote.addTransferSpeaker('group:old', 'Room', 'group');
+  await f.manager.selectDestination('group:old', f.manager.view().revision);
+  const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');
+  await f.engine.play(f.alex, turn, null, track.id);
+  const revision = f.manager.view().revision;
+  f.remote.calls.length = 0;
+  f.remote.removeTransferQueue(old.queue.queue_id);
+  await (f.adapter as unknown as { poll(): Promise<void> }).poll();
+  assert.equal(f.adapter.problem?.code, 'speaker-unavailable');
+  const replacement = { player_id: 'group:new', name: 'Room', available: true };
+  f.remote.addTransferSpeaker(replacement.player_id, replacement.name, 'group');
+  f.remote.setSpeakers([replacement], false);
+  await f.manager.check(revision);
+  assert.equal(f.manager.view().speakerChangesBlocked, false);
+  assert.equal(f.manager.view().selectWithoutTransfer, true);
+  // Even if the cached inventory says it disappeared, an offline player still exists.
+  f.remote.setSpeakers([replacement, { player_id: 'group:old', name: 'Room', available: false }], false);
+  await assert.rejects(f.manager.recoverPlayback(revision));
+  assert.equal(f.adapter.ownsPlayback, true);
+  f.remote.setSpeakers([replacement], false);
+  f.manager.startMonitoring();
+  await eventually(() => !f.adapter.requiresRecovery);
+  const recovered = f.manager.view();
+  assert.equal(recovered.speakerChangesBlocked, false);
+  assert.equal(recovered.output.state, 'unavailable');
+  assert.equal(f.adapter.ownsPlayback, false);
+  const selected = await f.manager.selectDestination(replacement.player_id, revision);
+  assert.equal(selected.output.state, 'ready');
+  assert.equal(selected.destination?.id, replacement.player_id);
+  assert.equal(f.host().turnId, turn);
+  assert.deepEqual(writes(f), []);
+  assert.ok(!f.remote.calls.some(c => c.command === 'player_queues/transfer'));
+});
+
+test('automatic reconnection restores the exact verified song and synchronizes an external pause without writes', async t => {
+  const f = await fixture(60_000); t.after(f.close);
+  const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');
+  await f.engine.play(f.alex, turn, null, track.id);
+  const id = f.host().hostPlayback!.id;
+  await f.engine.reveal(f.alex, turn, id);
+  f.remote.calls.length = 0; f.remote.fail(true);
+  await (f.adapter as unknown as { poll(): Promise<void> }).poll();
+  assert.equal(f.display().nowPlaying!.revealed, false);
+  f.remote.queue.state = 'paused'; f.remote.fail(false); f.manager.startMonitoring();
+  await eventually(() => f.host().hostPlayback?.status === 'paused');
+  assert.equal(f.host().hostPlayback!.id, id);
+  assert.equal(f.display().nowPlaying!.revealed, true);
+  assert.equal(f.host().turnId, turn);
+  assert.equal(f.host().playbackIssue, undefined);
+  assert.deepEqual(writes(f), []);
+});
+
+test('a failed connection can be repaired while playback is unreachable without changing the turn or sending audio commands', async t => {
+  const f = await fixture(60_000); t.after(f.close);
+  const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');
+  await f.engine.play(f.alex, turn, null, track.id);
+  assert.equal(f.manager.view().connectionChangesBlocked, true);
+  f.remote.calls.length = 0; f.remote.fail(true);
+  await (f.adapter as unknown as { poll(): Promise<void> }).poll();
+  const failed = await f.manager.check(f.manager.view().revision);
+  assert.equal(failed.connectionChangesBlocked, false);
+  assert.equal(failed.settingsChangesBlocked, true);
+  f.remote.fail(false);
+  const saved = await f.manager.save(f.remote.origin, 'fixture-token', failed.revision);
+  await f.manager.check(saved.revision); await f.engine.drain();
+  assert.equal(f.host().turnId, turn); assert.equal(f.host().hostPlayback, null);
+  assert.equal(f.manager.output.state, 'ready'); assert.deepEqual(writes(f), []);
+});
+
+test('switching away from an offline speaker fences a delayed reconnect without transferring or restarting audio', async t => {
+  const f = await fixture(60_000); t.after(f.close); f.remote.enableTransfers();
+  const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');
+  await f.engine.play(f.alex, turn, null, track.id);
+  const id = f.host().hostPlayback!.id;
+  f.remote.failReads('player_queues/get_active_queue', 1, 401);
+  await (f.adapter as unknown as { poll(): Promise<void> }).poll();
+  const view = f.manager.view(); assert.equal(view.selectWithoutTransfer, true);
+  f.remote.calls.length = 0;
+  const gate = f.remote.holdNextQueueRead(); t.after(() => gate.release());
+  const late = f.adapter.reconcile(view.report!); await gate.entered;
+  const selected = await f.manager.selectDestination('sonos:bedroom', view.revision, id,
+    work => f.engine.changeSpeaker(id, work, true), true);
+  gate.release(); await late; await f.engine.drain();
+  assert.equal(selected.output.state, 'ready'); assert.equal(f.manager.view().destination?.id, 'sonos:bedroom');
+  assert.equal(f.host().turnId, turn); assert.equal(f.host().hostPlayback, null);
+  assert.equal(f.adapter.ownsPlayback, false); assert.equal(f.remote.queue.state, 'playing');
+  assert.deepEqual(writes(f), []); assert.ok(!f.remote.calls.some(c => c.command === 'player_queues/transfer'));
+});
+
 test('successful recovery refreshes failed speaker readiness before acknowledging the next Play', async t => {
   const f = await fixture(60_000); t.after(f.close);
   const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');

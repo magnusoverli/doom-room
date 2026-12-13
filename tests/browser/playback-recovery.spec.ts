@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test, catalogueTrack } from './app-fixture';
 import { openSearch } from './preparation-helpers';
 
-for (const width of [1440, 390]) test(`playback problems show distinct reasons and recovery only when needed without losing browsing at ${width}px`, async ({ page, context, isolatedApp }) => {
+for (const width of [1440, 390]) test(`playback problems clear automatically without losing browsing at ${width}px`, async ({ page, context, isolatedApp }) => {
   await page.setViewportSize({ width, height: 900 });
   const { manager, remote } = isolatedApp;
   await manager.save(remote.origin, 'fixture-token', 0);
@@ -42,8 +42,8 @@ for (const width of [1440, 390]) test(`playback problems show distinct reasons a
   remote.failReads('player_queues/get_active_queue', 100, 401); remote.notify();
   await expect(warning).toHaveAttribute('data-playback-problem', 'authorization');
   await expect(warning).toContainText('Music Assistant rejected this app’s access');
-  await expect(warning).toContainText('Ask the host to recover controls');
-  await expect(host.getByRole('link', { name: 'Recover controls in Settings', exact: true })).toBeVisible();
+  await expect(warning).not.toContainText('Ask the host to recover controls');
+  await expect(host.getByRole('link', { name: 'Speaker settings', exact: true })).toBeVisible();
   await expect(settings.locator('.settings-recovery')).toContainText('Music Assistant rejected this app’s access');
   await settings.locator('.settings-recovery summary').click();
   await expect(settings.locator('.settings-recovery')).toContainText('Diagnostic code: authorization');
@@ -51,10 +51,10 @@ for (const width of [1440, 390]) test(`playback problems show distinct reasons a
   expect(await input.evaluate(node => node === (window as unknown as { originalSearch: Element }).originalSearch)).toBe(true);
   expect(isolatedApp.engine.view({ kind: 'host' }).turnId).toBe(joined.turnId);
   remote.failReads('player_queues/get_active_queue', 0);
-  settings.once('dialog', dialog => dialog.accept());
-  await settings.getByRole('button', { name: 'Recover playback controls', exact: true }).click();
+  await expect(settings.getByRole('button', { name: 'Recover playback controls', exact: true })).toHaveCount(0);
+  remote.notify();
   await expect(warning).toHaveCount(0);
-  await expect(page.locator('#player-transport')).toBeDisabled();
+  await expect(page.locator('#player-transport')).toBeEnabled();
   await expect(input).toHaveValue('Keep this private search');
   for (const current of [page, host, settings]) expect(await current.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

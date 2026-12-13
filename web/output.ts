@@ -3,7 +3,7 @@ import { el } from './dom';
 import { text, prop } from './view-nodes';
 
 /** Short speaker-status wording shared by the player caption and the Settings badge. */
-export const outputStatus = { checking: 'Checking…', recovery: 'Recovery needed', incompatible: 'Playback unsupported', none: 'No active speaker' } as const;
+export const outputStatus = { checking: 'Checking…', recovery: 'Reconnecting…', incompatible: 'Playback unsupported', none: 'No active speaker' } as const;
 
 export function outputLabel(output?: OutputState, online = true) {
   const label = el('p', undefined, 'output-label'); updateOutputLabel(label, output, online); return label;

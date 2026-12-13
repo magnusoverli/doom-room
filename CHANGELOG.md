@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2.1.13] — 2026-12-13
+
+- Reconnect to Music Assistant automatically after playback interruptions. Controls return when the same catalogue song is verified, without replaying commands or advancing the turn. This replaces the **Recover playback controls** button.
+- Choose a replacement speaker in **Settings → Playback** if the old speaker is offline or its group was deleted. When a transfer is unavailable, the selection applies to the next song. Audio on the previous speaker may continue.
+- Reduce volume slider resets by allowing delayed group readings to catch up and refreshing volume when individual group members change. Where supported, Doom Room sets the silent visualizer’s Music Assistant volume control to **None** so it no longer affects group volume.
+
+No data migration or manual setup is required.
+
 ## [2.1.12] — 2026-12-11
 
 - Reduce work during catalogue browsing, private-list updates and upload artwork requests. Live updates flush each compressed event in the same compression job.

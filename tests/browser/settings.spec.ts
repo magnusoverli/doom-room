@@ -171,20 +171,19 @@ test('a rejected disconnect keeps the configured summary and saved destination',
   expect(changes).toEqual(['/api/host/integrations/clear']);
 });
 
-test('settings keep recovery warnings visible and require confirmation without automatic integration changes', async ({ page }) => {
+test('settings show automatic recovery status without manual controls or integration writes', async ({ page }) => {
   const settings: IntegrationView = {
     revision: 1, url: 'http://music-assistant.local:8095', tokenConfigured: true,
     output: { name: 'A longer speaker group name for the listening room', state: 'recovery', checkedAt: null },
     destination: { id: 'sonos:test', name: 'A longer speaker group name for the listening room' },
     status: 'error', message: 'The connection check failed. Check the saved server and token.',
     destinationStatus: 'not-checked', destinationMessage: 'Speaker status cannot be checked until Music Assistant is connected.',
-    report: null, playbackAvailable: true, playbackIssue: 'Playback state is uncertain. Recover controls before starting another track.',
+    report: null, playbackAvailable: false, playbackIssue: 'Reconnecting to Music Assistant…',
   };
   const changes: string[] = [];
   await page.route('**/api/host/integrations**', async route => {
     if (route.request().method() === 'POST') {
       changes.push(new URL(route.request().url()).pathname);
-      if (route.request().url().endsWith('/recover')) settings.playbackIssue = '';
     }
     await route.fulfill({ json: settings });
   });
@@ -195,15 +194,7 @@ test('settings keep recovery warnings visible and require confirmation without a
   await page.locator('.settings-recovery summary').click();
   await expect(page.getByText(settings.playbackIssue, { exact: true })).toBeVisible();
   expect(changes).toEqual([]); await noHorizontalOverflow(page);
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('button', { name: 'Recover playback controls', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Recover playback controls', exact: true })).toBeEnabled();
-  expect(changes).toEqual([]);
   await page.screenshot({ path: 'test-results/settings-recovery-mobile.png', fullPage: true });
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Recover playback controls', exact: true }).click();
-  await expect(page.getByText('Playback controls recovered. Select a track to start again.', { exact: true })).toBeVisible();
-  expect(changes).toEqual(['/api/host/integrations/recover']);
   await expect(page.getByRole('button', { name: 'Recover playback controls', exact: true })).toHaveCount(0);
 });
 

@@ -353,6 +353,14 @@ test('configuration patches only the bound player name/visibility and refuses ma
   const server = await listen(t, app); const upstream = { ...connection, origin: server.url };
   assert.deepEqual(await configureBrowserPlayer(upstream, clientId, name, () => true), { preferredFormat: 'flac:48000:16:2' });
   assert.equal(calls.length, 1); // Already configured: no write.
+  const volume = { value: 'native', options: [{ value: 'native' }, { value: 'none' }] };
+  config = { player_id: clientId, name, values: { hide_in_ui: { value: false }, volume_control: volume } };
+  await configureBrowserPlayer(upstream, clientId, name, () => true);
+  assert.equal(calls.length, 2);
+  await configureBrowserPlayer(upstream, clientId, name, () => true, true);
+  const silentSave = calls.pop()!;
+  assert.equal(silentSave.command, 'config/players/save');
+  assert.deepEqual(silentSave.args, { player_id: clientId, values: { volume_control: 'none' } });
   config = { player_id: 'another-player', name, values: { hide_in_ui: { value: true } } };
   await assert.rejects(configureBrowserPlayer(upstream, clientId, name, () => true));
   config = { player_id: clientId, name, values: {} };

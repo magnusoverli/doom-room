@@ -529,14 +529,18 @@ export class Engine extends EventEmitter {
     return this.controlPlayback({ kind: 'host' }, turnId, playbackId, 'stop');
   }
   /** Speaker routing shares the audio lane, not the room persistence lane during network I/O. */
-  async changeSpeaker<T>(playbackId: string | null, work: () => Promise<T>): Promise<T> {
+  async changeSpeaker<T>(playbackId: string | null, work: () => Promise<T>, selectOnly = false): Promise<T> {
     return this.audio(async () => {
-      await this.inspect(room => {
+      await this.serial(async () => {
+        remaining(Infinity);
+        if (!this.storageHealthy || !selectOnly && !this.ready) throw new AppError(503, 'Playback or storage connectivity is uncertain.');
+        const room = this.room();
         // Invalidation conceals then removes the old song. Once it is gone, the
-        // flag must not block idle routing; inspect still rejects pending recovery.
+        // flag must not block idle routing. A select-only request is also
+        // checked against the adapter's retained ID in the integration lane.
         if (!this.live || this.concealPlayback && room.playback) throw new AppError(409, 'Playback cannot be confirmed. Review its status before changing speakers.');
         const current = room.playback && room.playback.status !== 'stopped' ? room.playback.id : null;
-        if (current !== playbackId) throw new AppError(409, 'The current song changed. Review playback before changing speakers.');
+        if (current !== playbackId && !(selectOnly && !current && !this.adapter.connected)) throw new AppError(409, 'The current song changed. Review playback before changing speakers.');
       });
       return work();
     });

@@ -1,13 +1,13 @@
 import { AppError, type StreamInfo, type Track, type VolumeState } from './model.js';
 import type { PlaybackAdapter } from './playback.js';
 import { type IntegrationManager, type PlaybackController } from './integrations.js';
-import type { MusicAssistantApi, QueueSnapshot } from './music-assistant.js';
+import type { ConnectionReport, MusicAssistantApi, QueueSnapshot } from './music-assistant.js';
 import type { SavedSelection } from './preparations.js';
 import { background, budget, operation, remaining, stage } from './operation.js';
 import { diagnostics } from './diagnostics.js';
 import { playbackRead } from './playback-read.js';
 import { playbackProblem, playbackFailure, type PlaybackProblem, type PlaybackProblemCode } from './playback-problem.js';
-import { retryableRead } from './upstream-error.js';
+import { retryableRead, UpstreamError } from './upstream-error.js';
 import { matchesReference, sameRecordingEvidence } from './recording-identity.js';
 import { sourceStreamInfo } from './stream-info.js';
 
@@ -34,6 +34,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   private transferAttempt?: { source: Ownership; target: Ownership };
   private pending?: Selection;
   private timer?: NodeJS.Timeout;
+  private noticeTimer?: NodeJS.Timeout;
   private commandGeneration = 0;
   private polling = false;
   private commanding = false;
@@ -49,12 +50,14 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   onProgress: () => void = () => {};
   private volumeState: VolumeState = { available: false, level: null };
   private volumeTimer?: NodeJS.Timeout;
-  private volumeRead?: { revision: string; promise: Promise<void> };
+  private volumeRead?: { revision: string; epoch: number; promise: Promise<void> };
+  private groupMembers?: Set<string>;
+  private memberRefresh?: NodeJS.Timeout;
   private volumeEpoch = 0;
   private volumeObservedAt = 0;
   private volumeGeneration = 0;
   private volumeConfirmation?: NodeJS.Timeout;
-  private volumeTarget?: { level: number; requestedAt: number; mismatches: number };
+  private volumeTarget?: { level: number; previous: number | null; requestedAt: number; mismatches: number };
   get volume(): VolumeState {
     return { ...(this.available && this.integrations.playbackAvailable ? this.volumeState : { available: false, level: null }), revision: this.integrations.configurationRevision, generation: this.volumeGeneration };
   }
@@ -95,9 +98,20 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     this.unsubscribeEvents = background(() => api.subscribePlayback(event => {
       if (this.closed || revision !== this.integrations.configurationRevision) return;
       this.eventsConnected = event.connected;
-      if (event.objectId && event.objectId !== destination && event.objectId !== this.own?.queueId) return;
+      if (event.objectId && event.objectId !== destination && event.objectId !== this.own?.queueId) {
+        if (event.kind?.startsWith('player_') && this.groupMembers?.has(event.objectId) && !this.memberRefresh) {
+          // MA can publish the child change before recomputing group_volume.
+          this.memberRefresh = setTimeout(() => {
+            this.memberRefresh = undefined;
+            if (revision === this.integrations.configurationRevision && !this.draining) background(() => { void this.refreshVolume(api, destination); });
+          }, 500);
+          this.memberRefresh.unref();
+        }
+        return;
+      }
       if (!event.kind || event.kind.startsWith('player_')) this.volumeObservedAt = 0;
       this.eventGeneration++; for (const wake of this.eventWaiters) wake();
+      if (this.failed && event.connected && event.kind !== 'queue_time_updated') this.integrations.refreshOutputSoon();
       if (this.commanding || this.failed) return;
       if (this.own) {
         if (this.polling) this.eventPollPending = true;
@@ -124,21 +138,25 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     if (!this.available || this.failed) return Promise.resolve();
     if (!force && Date.now() - this.volumeObservedAt < 15_000) return Promise.resolve();
     const revision = this.integrations.configurationRevision; const epoch = this.volumeEpoch;
-    if (this.volumeRead?.revision === revision) return this.volumeRead.promise;
+    if (this.volumeRead?.revision === revision && this.volumeRead.epoch === epoch) return this.volumeRead.promise;
     const promise: Promise<void> = (async () => {
-      let state: VolumeState;
-      try { await this.verifyCapability(api, destination); state = await api.volume(destination); }
+      let state: VolumeState; let members: Set<string> | undefined;
+      try { await this.verifyCapability(api, destination); state = await api.volume(destination, ids => { members = new Set(ids); }); }
       catch { state = { available: false, level: null }; this.integrations.refreshOutputSoon(); }
       if (this.available && !this.failed && revision === this.integrations.configurationRevision && epoch === this.volumeEpoch) {
         const target = this.volumeTarget;
-        if (target && state.available && state.level !== target.level && (target.mismatches++ === 0 || Date.now() - target.requestedAt < 1200)) {
+        if (state.available) this.groupMembers = members;
+        // An old aggregate is weaker evidence than an actual speaker clamp.
+        const staleGroup = this.groupMembers && (state.level === target?.previous || !state.available);
+        if (target && state.level !== target.level && (target.mismatches++ === 0 || Date.now() - target.requestedAt < (staleGroup ? 5000 : 1200))) {
           this.scheduleVolumeConfirmation(api, destination); return; // Allow propagation, without retrying the write.
         }
+        clearTimeout(this.volumeConfirmation);
         this.volumeObservedAt = Date.now();
         this.volumeTarget = undefined; this.volumeState = state; this.volumeGeneration++; this.onProgress();
       }
     })().finally(() => { if (this.volumeRead?.promise === promise) this.volumeRead = undefined; });
-    this.volumeRead = { revision, promise }; return promise;
+    this.volumeRead = { revision, epoch, promise }; return promise;
   }
   /** Optional read-only setup/volume refresh; never hold the command lock while reading volume. */
   async refresh(): Promise<void> {
@@ -153,7 +171,8 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   private scheduleVolumeConfirmation(api: PlaybackApi, destination: string) {
     clearTimeout(this.volumeConfirmation);
     if (this.draining) return;
-    this.volumeConfirmation = setTimeout(() => { background(() => { void this.refreshVolume(api, destination); }); }, 300); this.volumeConfirmation.unref();
+    const delay = (this.volumeTarget?.mismatches ?? 0) > 3 ? 750 : 300;
+    this.volumeConfirmation = setTimeout(() => { background(() => { void this.refreshVolume(api, destination); }); }, delay); this.volumeConfirmation.unref();
   }
   async setVolume(level: number, playbackId?: string) {
     if (!this.available || !this.integrations.playbackAvailable) throw new AppError(409, 'Choose a playback destination and recover connectivity before changing volume.');
@@ -172,9 +191,10 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         }
       }
       try {
+        const previous = this.volumeTarget ? this.volumeTarget.previous : this.volumeState.level;
         this.volumeState = await api.setVolume(destination, level, false);
         this.volumeEpoch++; this.volumeGeneration++;
-        this.volumeTarget = { level, requestedAt: Date.now(), mismatches: 0 };
+        this.volumeTarget = { level, previous, requestedAt: Date.now(), mismatches: 0 };
         this.scheduleVolumeConfirmation(api, destination);
       } catch (error) {
         this.volumeEpoch++; this.volumeTarget = undefined; this.volumeGeneration++;
@@ -195,6 +215,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   }
   configurationChanged(): void {
     this.commandGeneration++;
+    clearTimeout(this.memberRefresh); this.memberRefresh = undefined; this.groupMembers = undefined;
     this.unsubscribeEvents?.(); this.unsubscribeEvents = undefined; this.eventRevision = undefined; this.eventsConnected = false;
     this.pending?.release?.(); this.pending = undefined; this.failed = false; this.issue = ''; this.problem = undefined; this.capabilityRevision = undefined;
     this.volumeEpoch++; this.volumeGeneration++; this.volumeTarget = undefined; clearTimeout(this.volumeConfirmation); clearInterval(this.volumeTimer);
@@ -312,7 +333,18 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     if (fatal && this.own?.suspend) this.own.suspend(); else this.own?.release?.();
     if (!fatal) this.own = undefined;
     this.integrations.playbackChanged();
-    if (id) this.onInvalidated(id, message);
+    // Keep a confirmed song in the room while disconnected (public views are
+    // concealed by connected=false). A failed start/transfer has no such anchor.
+    if (id && (!fatal || !this.own?.seenPlaying || this.own.uploaded || this.transferAttempt)) this.onInvalidated(id, message);
+    else this.onProgress();
+    if (!fatal) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = setTimeout(() => {
+        if (this.closed || this.problem !== problem) return;
+        this.issue = ''; this.problem = undefined; this.integrations.playbackChanged(); this.onProgress();
+      }, 10_000);
+      this.noticeTimer.unref();
+    }
   }
   async play(track: Track, appId: string): Promise<void> {
     if (this.closed) throw new AppError(503, 'Playback is shutting down.');
@@ -441,7 +473,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   /** Called with the integration/audio lanes already held. Never re-enter withPlayback. */
   async transfer(destination: string, playbackId: string): Promise<void> {
     const own = this.own;
-    if (this.closed || this.draining || this.failed || !own || own.appId !== playbackId) throw new AppError(409, 'Review or recover the current song before moving playback.');
+    if (this.closed || this.draining || this.failed || !own || own.appId !== playbackId) throw new AppError(409, 'Playback changed. Check the speaker and try again.');
     const api = own.api;
     if (!api.queueById || !api.transferTarget || !api.transferQueue) throw new AppError(422, 'This music connection does not support moving playback.');
     if (destination === own.destination) return;
@@ -491,7 +523,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       this.own = target; this.transferAttempt = undefined;
       this.issue = ''; this.problem = undefined;
     } catch {
-      // Keep both exact queue identities for explicit recovery; never retry or move back.
+      // Keep both exact queue identities for reconciliation; never retry or move back.
       this.invalidate('transfer-unconfirmed');
       throw new AppError(502, this.issue);
     } finally {
@@ -567,7 +599,62 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     } catch (error) { if (!this.closed && this.own && this.own === observed && generation === this.commandGeneration && !this.failed) this.invalidate(playbackFailure(error, 'connection-lost')); }
     finally { this.polling = false; this.integrations.playbackChanged(); if (this.own && !this.failed) { if (this.eventPollPending) this.schedule(50); else this.schedule(); } }
   }
-  async recover(): Promise<void> {
+  /** Read-only automatic reconciliation. Never replay an uncertain command, even Stop. */
+  async reconcile(report: ConnectionReport): Promise<void> {
+    const own = this.own; const attempt = this.transferAttempt;
+    const generation = this.commandGeneration; const revision = this.integrations.configurationRevision;
+    const current = () => !this.closed && !this.draining && this.failed && generation === this.commandGeneration &&
+      this.own === own && revision === this.integrations.configurationRevision;
+    if (!current() || !own) return;
+    const listed = report.players.find(p => p.id === own.destination);
+    let q: QueueSnapshot | undefined; let parked = false;
+    if (attempt) {
+      // A failed handoff cannot safely be adopted on either side. Check both
+      // direct queues without following a new group leader or stopping audio.
+      for (const candidate of [attempt.source, attempt.target]) {
+        if (!current()) return;
+        if (!report.players.some(p => p.id === candidate.destination)) continue;
+        const snapshot = await candidate.api.queueById!(candidate.queueId);
+        if (!snapshot.available || snapshot.state === 'unknown') return;
+      }
+    } else {
+      try { q = await own.api.queue(own.destination); }
+      catch (error) {
+        if (listed || !report.serverId || !(error instanceof UpstreamError && error.kind === 'queue-missing')) return;
+      }
+      if (q) {
+        if (!listed?.available || !current()) return;
+        if (q.state === 'playing' && own.allowedSources && !q.current_item?.streamdetails && q.current_item?.queue_item_id === own.queueItemId) return;
+        parked = await this.isParkedPause(q, own);
+      }
+    }
+    await this.integrations.withPlayback(async () => {
+      if (!current()) return;
+      if (q && own.seenPlaying && !own.uploaded && this.safeQueue(q) && !q.ended &&
+          (parked || q.state !== 'idle' && this.isOwned(q, own))) {
+        this.commandGeneration++; this.failed = false; this.issue = ''; this.problem = undefined;
+        own.idleSince = undefined;
+        if (!parked && (q.state === 'playing' || q.state === 'paused')) {
+          this.observe(own, q);
+          if (own.status !== q.state) { own.status = q.state; this.onStatus(own.appId, own.status); }
+        }
+        this.schedule(); this.integrations.playbackChanged(); this.onProgress();
+      } else {
+        this.detach();
+      }
+    });
+    if (!this.failed && this.available && listed?.available) await this.refresh();
+  }
+  /** Caller holds the integration lane. Release local ownership, never remote audio. */
+  detach() {
+    this.commandGeneration++; clearTimeout(this.timer);
+    const own = this.own;
+    this.own = undefined; this.transferAttempt = undefined; this.pending?.release?.(); this.pending = undefined;
+    own?.release?.(); this.failed = false; this.issue = ''; this.problem = undefined;
+    if (own) this.onInvalidated(own.appId, 'Playback changed. Your turn was kept.');
+    this.integrations.playbackChanged(); this.onProgress();
+  }
+  async recover(destinationRemoved: (id: string) => Promise<boolean>): Promise<void> {
     this.commandGeneration++;
     const own = this.own;
     if (this.transferAttempt) {
@@ -596,10 +683,16 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       } catch { this.invalidate('recovery-unconfirmed'); throw new AppError(503, this.issue); }
       if (own) this.onInvalidated(own.appId, 'Playback controls recovered. Select a track to start again.');
     } else if (own) {
-      let q: QueueSnapshot;
+      let q: QueueSnapshot | undefined;
       try { q = await playbackRead(() => own.api.queue(own.destination), () => !this.closed && this.own === own); }
-      catch (error) { this.invalidate(playbackFailure(error, 'recovery-unconfirmed')); throw new AppError(503, this.issue); }
-      if (q.active && this.isOwned(q, own)) {
+      catch (error) {
+        // An explicitly recovered, deleted group has no queue to stop. Never
+        // follow former members or transfer the song to a replacement group.
+        if (!(error instanceof UpstreamError && error.kind === 'queue-missing' && await destinationRemoved(own.destination))) {
+          this.invalidate(playbackFailure(error, 'recovery-unconfirmed')); throw new AppError(503, this.issue);
+        }
+      }
+      if (q?.active && this.isOwned(q, own)) {
         try { await this.dispatchControl(own, 'stop'); }
         catch (error) {
           if (error instanceof AppError && error.status === 409) throw error;
@@ -614,7 +707,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   }
   beginShutdown() {
     this.draining = true; this.commandGeneration++; this.unsubscribeEvents?.(); this.unsubscribeEvents = undefined;
-    clearTimeout(this.timer); clearTimeout(this.volumeConfirmation); clearInterval(this.volumeTimer);
+    clearTimeout(this.timer); clearTimeout(this.noticeTimer); clearTimeout(this.memberRefresh); clearTimeout(this.volumeConfirmation); clearInterval(this.volumeTimer);
   }
-  close(): void { this.closed = true; this.unsubscribeEvents?.(); for (const wake of this.eventWaiters) wake(); clearTimeout(this.timer); clearTimeout(this.volumeConfirmation); clearInterval(this.volumeTimer); this.volumeEpoch++; this.volumeTarget = undefined; this.own?.release?.(); this.pending?.release?.(); this.own = undefined; this.transferAttempt = undefined; this.pending = undefined; }
+  close(): void { this.closed = true; this.beginShutdown(); for (const wake of this.eventWaiters) wake(); this.volumeEpoch++; this.volumeTarget = undefined; this.own?.release?.(); this.pending?.release?.(); this.own = undefined; this.transferAttempt = undefined; this.pending = undefined; }
 }

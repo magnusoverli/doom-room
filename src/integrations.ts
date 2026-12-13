@@ -34,7 +34,9 @@ export type IntegrationView = {
   mediaOrigin?: string | null;
   browserUrl?: string; tokenExpiresAt?: number;
   settingsChangesBlocked?: boolean;
+  connectionChangesBlocked?: boolean;
   speakerChangesBlocked?: boolean;
+  selectWithoutTransfer?: boolean;
   speakerChangeMessage?: string;
   playbackId?: string;
   destinationSavePending?: boolean;
@@ -53,7 +55,9 @@ export interface PlaybackController {
   readonly problem?: PlaybackProblem;
   readonly requiresRecovery?: boolean;
   configurationChanged(): void;
-  recover(): Promise<void>;
+  recover(destinationRemoved: (id: string) => Promise<boolean>): Promise<void>;
+  reconcile?(report: ConnectionReport): Promise<void>;
+  detach?(): void;
   /** Already inside the integration lane; implementations must not reacquire it. */
   transfer?(destination: string, playbackId: string): Promise<void>;
 }
@@ -89,7 +93,7 @@ export class IntegrationManager implements CatalogueProvider {
   private observation = 0;
   private listeners = new Set<() => void>();
   private monitor = new OutputMonitor(() => this.configured && !this.settingsUncertain && !this.closed ? this.getReader() : undefined,
-    id => this.report?.players.find(player => player.id === id), () => this.configured ? this.check(this.state.revision) : Promise.resolve(), () => this.changed());
+    id => this.report?.players.find(player => player.id === id), () => this.monitorOutput(), () => this.changed());
   private playbackKey = '';
   private lastView = '';
   private sequence = 0;
@@ -125,10 +129,13 @@ export class IntegrationManager implements CatalogueProvider {
     return { origin: ma.url, token: ma.accessToken, epoch: this.catalogueRevision,
       scope: createHash('sha256').update(`${ma.sourceBindingId}:${ma.serverId}`).digest('hex'), version: report.serverVersion, serverId: ma.serverId };
   }
+  private get repairingConnection() {
+    return Boolean(this.failure && this.playback?.requiresRecovery && this.playback.detach);
+  }
   assertSetupRevision(revision: number) {
     this.expected(revision);
     if (this.destinationSavePending) throw new AppError(503, 'Refresh speakers to save the moved playback destination before changing setup.');
-    if (this.playback?.ownsPlayback) throw new AppError(409, 'Stop or finish the current track before changing connection settings.');
+    if (this.playback?.ownsPlayback && !this.repairingConnection) throw new AppError(409, 'Stop or finish the current track before changing connection settings.');
   }
   get routeConfigured(): boolean { return !this.settingsUncertain && Boolean(this.state.musicAssistant?.destination && this.playback); }
   get playbackAvailable(): boolean { return this.routeConfigured && this.output.state === 'ready'; }
@@ -157,6 +164,14 @@ export class IntegrationManager implements CatalogueProvider {
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private changed() { for (const listener of this.listeners) listener(); }
   startMonitoring(interval = 15_000) { if (!this.closed) this.monitor.start(interval); }
+  private async monitorOutput() {
+    if (!this.configured) return;
+    const view = await this.check(this.state.revision);
+    if (!this.closed && this.playback?.requiresRecovery && view.revision === this.state.revision &&
+      view.status === 'checked' && view.report && view.report.serverId === this.serverId && supportsPlaybackSchema(view.report.schemaVersion)) {
+      await this.playback.reconcile?.(view.report);
+    }
+  }
   stopMonitoring() { this.monitor.stop(); }
   refreshOutputSoon() { if (this.configured && !this.closed) this.monitor.refreshSoon(); }
   playbackChanged() {
@@ -483,7 +498,20 @@ export class IntegrationManager implements CatalogueProvider {
   }
   async recoverPlayback(revision: number): Promise<IntegrationView> {
     return operation('recover', async () => {
-      await this.withPlayback(async () => { this.expected(revision); await this.playback?.recover(); });
+      await this.withPlayback(async (api, destination) => {
+        this.expected(revision);
+        // An older open Settings tab may submit recovery after the monitor
+        // already restored the song. Never stop a healthy session in that case.
+        if (!this.playback?.requiresRecovery) return;
+        await this.playback?.recover(async id => {
+          // Never infer deletion from cached inventory or an offline player.
+          const ma = this.state.musicAssistant;
+          if (id !== destination || !ma?.serverId) return false;
+          const report = await this.inspectConnection(api, ma);
+          this.expected(revision);
+          return !report.players.some(player => player.id === id);
+        });
+      });
       // Recovery may outlive a failed background inventory read. Publish a fresh
       // observation, not that cached failure, before promising the UI it can play again.
       // Network reads stay outside the command lock; observation/revision checks fence stale results.
@@ -498,17 +526,19 @@ export class IntegrationManager implements CatalogueProvider {
     if (this.settingsUncertain) throw new AppError(503, 'Saved settings are uncertain. Refresh speakers to reconcile them before continuing.');
     if (revision !== this.state.revision) throw new AppError(409, 'Integration settings changed in another browser. Reload them before trying again.');
   }
-  private async commit(next: IntegrationState) {
-    if (this.playback?.ownsPlayback) throw new AppError(409, 'Stop or finish the current track before changing connection settings.');
+  private async commit(next: IntegrationState, detach = false) {
+    if (this.playback?.ownsPlayback && !detach) throw new AppError(409, 'Stop or finish the current track before changing connection settings.');
     if (this.destinationSavePending) throw new AppError(503, 'Refresh speakers to save the moved playback destination before changing setup.');
     try { await this.store.save(next); }
     catch (error) {
       if (uncertainSave(error)) {
+        if (detach) this.playback?.detach?.();
         this.markSettingsUncertain('The settings save could not be confirmed. Refresh speakers to reconcile saved settings before playback.', true);
         this.refreshOutputSoon();
       }
       throw new AppError(503, 'Integration settings could not be saved. Check the application data directory.');
     }
+    if (detach) this.playback?.detach?.();
     this.installConfiguration(next);
   }
   /** An ambiguous save: playback stays blocked until a durable rewrite reconciles the settings. */
@@ -546,14 +576,15 @@ export class IntegrationManager implements CatalogueProvider {
       : destinationStatus === 'not-selected' ? 'Choose a speaker or group before playing.'
       : destinationStatus === 'not-checked' ? this.failure ? 'Speaker status cannot be checked until Music Assistant is connected.' : 'Checking the selected speaker…'
       : missingSpeaker ? this.unavailableSpeaker : this.destinationFailure || 'The selected speaker and its queue are available.';
+    const selectWithoutTransfer = Boolean(this.playback?.ownsPlayback && (this.playback.requiresRecovery || destinationStatus === 'error' ||
+      !this.playback.transfer || report && !supportsQueueTransfer(report.schemaVersion, report.serverVersion)));
     const result: IntegrationView = { revision: this.state.revision, url: ma?.url ?? null, tokenConfigured: Boolean(ma?.accessToken), output: this.output,
       settingsChangesBlocked: Boolean(this.playback?.ownsPlayback || this.destinationSavePending),
-      speakerChangesBlocked: this.destinationSavePending || Boolean(this.playback?.requiresRecovery || this.playback?.ownsPlayback &&
-        (!this.playback.transfer || !report || !supportsQueueTransfer(report.schemaVersion, report.serverVersion))),
-      speakerChangeMessage: this.destinationSavePending ? destinationMessage : this.playback?.requiresRecovery ? 'Recover playback controls before changing speakers.'
-        : this.playback?.ownsPlayback ? report && supportsQueueTransfer(report.schemaVersion, report.serverVersion) && this.playback.transfer
-          ? 'Choosing another speaker moves the current song and keeps your turn. A short interruption is expected.'
-          : 'Moving an active song requires Music Assistant 2.10.8 or later with a supported playback API. Finish the song to change speakers instead.' : '',
+      connectionChangesBlocked: Boolean(this.playback?.ownsPlayback && !this.repairingConnection || this.destinationSavePending),
+      speakerChangesBlocked: this.destinationSavePending, selectWithoutTransfer,
+      speakerChangeMessage: this.destinationSavePending ? destinationMessage : selectWithoutTransfer
+        ? 'Choose a speaker for the next song. Audio on the previous speaker may continue.'
+        : this.playback?.ownsPlayback ? 'Choosing another speaker moves the current song and keeps your turn. A short interruption is expected.' : '',
       ...(this.playback?.playbackId ? { playbackId: this.playback.playbackId } : {}),
       destinationSavePending: this.destinationSavePending,
       destination: ma?.destination ? { id: ma.destination.id, name: ma.destination.name } : null,
@@ -599,7 +630,7 @@ export class IntegrationManager implements CatalogueProvider {
     const same = previous && (previous.serverId ? previous.serverId === connection.serverId : previous.url === connection.url);
     if (previous && !same) throw new AppError(409, 'This is a different Music Assistant server. Disconnect explicitly before replacing the catalogue. Your saved lists were kept.');
     await this.commit({ ...this.state, revision: revision + 1, musicAssistant: { ...connection,
-      sourceBindingId: same ? previous.sourceBindingId ?? randomUUID() : randomUUID(), destination: same ? previous.destination : null } });
+      sourceBindingId: same ? previous.sourceBindingId ?? randomUUID() : randomUUID(), destination: same ? previous.destination : null } }, this.repairingConnection);
     return this.view();
   }
   /** Authorization validated the new endpoint/token. Identity, not IP, preserves preparations. */
@@ -630,7 +661,7 @@ export class IntegrationManager implements CatalogueProvider {
   }
   async clear(revision: number): Promise<IntegrationView> {
     return this.serial(async () => {
-      this.expected(revision); await this.commit({ ...this.state, schema: 1, revision: this.state.revision + 1, musicAssistant: null }); return this.view();
+      this.expected(revision); await this.commit({ ...this.state, schema: 1, revision: this.state.revision + 1, musicAssistant: null }, this.repairingConnection); return this.view();
     });
   }
   async check(revision: number): Promise<IntegrationView> {
@@ -722,11 +753,11 @@ export class IntegrationManager implements CatalogueProvider {
     });
   }
   async selectDestination(id: string, revision: number, playbackId?: string,
-    serialize: (work: () => Promise<IntegrationView>) => Promise<IntegrationView> = work => work()): Promise<IntegrationView> {
-    return operation('speaker-selection', () => this.withInventoryCheck(revision, () => this.validateDestination(id, revision, playbackId, serialize)));
+    serialize: (work: () => Promise<IntegrationView>) => Promise<IntegrationView> = work => work(), selectOnly = false): Promise<IntegrationView> {
+    return operation('speaker-selection', () => this.withInventoryCheck(revision, () => this.validateDestination(id, revision, playbackId, serialize, selectOnly)));
   }
   private async validateDestination(id: string, revision: number, playbackId: string | undefined,
-    serialize: (work: () => Promise<IntegrationView>) => Promise<IntegrationView>): Promise<IntegrationView> {
+    serialize: (work: () => Promise<IntegrationView>) => Promise<IntegrationView>, selectOnly: boolean): Promise<IntegrationView> {
     this.expected(revision); const ma = this.state.musicAssistant;
     if (!ma) throw new AppError(409, 'Refresh this page and select an available destination.');
     // Discovery must not delay Stop or other playback controls. Revalidate settings
@@ -758,8 +789,14 @@ export class IntegrationManager implements CatalogueProvider {
       const next = { ...this.state, schema: 1 as const, revision: this.state.revision + 1, musicAssistant: { ...this.state.musicAssistant!,
         ...(report.serverId ? { serverId: report.serverId } : {}), destination: { id: player.id, name: player.name } } };
       let saveFailed = false;
-      if (this.playback?.ownsPlayback) {
-        if (this.playback.requiresRecovery || !playbackId || playbackId !== this.playback.playbackId) throw new AppError(409, 'Review or recover the current song before changing speakers.');
+      if (selectOnly) {
+        // A stale selection must never turn into a transfer or detach a newer song.
+        if (!playbackId || this.playback?.playbackId !== playbackId || !this.playback.detach || !this.view().selectWithoutTransfer) {
+          throw new AppError(409, 'Playback changed. Check the speaker and try again.');
+        }
+        await this.commit(next, true);
+      } else if (this.playback?.ownsPlayback) {
+        if (this.playback.requiresRecovery || !playbackId || playbackId !== this.playback.playbackId) throw new AppError(409, 'Playback changed. Check the speaker and try again.');
         if (this.state.musicAssistant?.destination?.id === id) {
           this.observation++; this.report = report; this.lastInventoryReport = report; this.failure = ''; this.destinationFailure = ''; this.destinationCheckedAt = Date.now(); this.changed();
           return this.view();

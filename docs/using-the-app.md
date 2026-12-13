@@ -138,11 +138,13 @@ Open **Settings → Playback**, choose another **Speaker or group**, and confirm
 
 Moving playback requires **Music Assistant 2.10.8 or later** and a supported playback API. The destination keeps its own volume. The move replaces its existing queue and may change active grouping when you choose a group member. A paused song can move to an idle, ungrouped speaker without starting audio; otherwise resume it first or choose another target. Connection and file-playback address settings remain locked during app-owned playback.
 
-If the move cannot be confirmed, do not repeat it: the song may be on either speaker. **Recover playback controls** checks both exact queue identities and stops only verified app-owned audio; the turn does not advance. If playback moved but the speaker choice could not be saved, controls stay on the new speaker. **Refresh speakers** retries saving that choice without moving audio again; do this before restarting the app.
+If the move cannot be confirmed, the song may be on either speaker. Doom Room checks both queues automatically without repeating the move or passing the turn. If playback moved but the speaker choice could not be saved, controls stay on the new speaker. **Refresh speakers** retries saving that choice without moving audio again; do this before restarting the app.
 
 ### Playback problems
 
-Temporary status-read failures are retried automatically without repeating audio commands. If playback cannot be safely verified, the warning identifies the problem: connection or speaker availability, rejected access, an unsupported Music Assistant response, an unconfirmed Play/Pause/Resume/Stop, or changed queue settings. When recovery is required, the host uses **Settings → Playback recovery → Recover playback controls** after checking the stated cause. Recovery stops only audio the app can still identify as its own and does not pass the turn or start another song. **Details** contains a diagnostic code for reporting the problem.
+Doom Room reconnects automatically. When it can verify the same catalogue song, controls return at the speaker’s current position. If playback ended during the interruption or changed elsewhere, the participant keeps their turn. **Settings → Playback → Details** shows a diagnostic code while there is a problem.
+
+If a speaker is offline, a group was deleted or a transfer is unavailable, choose another **Speaker or group** for the next song. This does not move, restart or stop the old audio. Check the former speakers in Music Assistant if they are still playing.
 
 If another source changes playback, its audio is left untouched and the app does not request recovery unnecessarily. A confirmed protective stop after queue-policy changes also keeps the turn; the participant can select a song again. Saved selections and browsing are retained.
 

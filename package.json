@@ -1,6 +1,6 @@
 {
   "name": "doom-room",
-  "version": "2.1.12",
+  "version": "2.1.13",
   "description": "Turn-based music sharing for Home Assistant, powered by Music Assistant.",
   "license": "MIT",
   "repository": {

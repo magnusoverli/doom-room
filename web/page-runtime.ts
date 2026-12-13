@@ -800,11 +800,10 @@ function render() {
   else if (view?.playbackIssue) {
     const message = pageNodes.get('recovery', () => notice('', 'warning'));
     const reason = pageNodes.el('playback-reason', 'span', view.playbackProblem?.message ?? view.playbackIssue);
-    const recovery = view.playbackProblem?.recoveryRequired ?? true;
-    const action = pageNodes.get('playback-recovery-action', () => page === 'host'
-      ? link('Recover controls in Settings', '/host/settings#playback', 'inline-link') : el('span', 'Ask the host to recover controls.'));
+    const action = page === 'host' && view.playbackProblem?.recoveryRequired
+      ? pageNodes.get('playback-recovery-action', () => link('Speaker settings', '/host/settings#playback', 'inline-link')) : null;
     attr(message, 'data-playback-problem', view.playbackProblem?.code);
-    children(message, reason, recovery && pageNodes.get('playback-reason-space', () => document.createTextNode(' ')), recovery && action);
+    children(message, reason, action && pageNodes.get('playback-reason-space', () => document.createTextNode(' ')), action);
     content.push(message);
   } else if (view && !view.connected) content.push(pageNodes.get('unavailable', () => notice(roomMessages.unavailable, 'error')));
   if (page === 'host') content.push(host());

@@ -266,6 +266,7 @@ export async function startMusicAssistantFixture(port = 0) {
   server.listen(port, '127.0.0.1'); await once(server, 'listening');
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, info, queue: primaryQueue, track, player: primaryPlayer, imageCalls,
     enableTransfers() { transfers = true; info.server_version = '2.10.9'; return addTransferSpeaker('sonos:bedroom', 'Bedroom'); },
+    removeTransferQueue(id: string) { queues.delete(id); },
     addTransferSpeaker, transferOutcome(value: typeof transferOutcome) { transferOutcome = value; },
     holdNextTransfer() {
       let enter!: () => void; let release!: () => void;

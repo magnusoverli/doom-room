@@ -1,6 +1,6 @@
 import { AppError } from './model.js';
 
-export type UpstreamFailure = 'connection' | 'timeout' | 'unavailable' | 'destination-unavailable' | 'state-unconfirmed' | 'authorization' | 'unsupported-response' | 'rejected' | 'closed';
+export type UpstreamFailure = 'connection' | 'timeout' | 'unavailable' | 'destination-unavailable' | 'queue-missing' | 'state-unconfirmed' | 'authorization' | 'unsupported-response' | 'rejected' | 'closed';
 
 /** Machine-readable, sanitized failures. Never classify failures by matching human copy. */
 export class UpstreamError extends AppError {

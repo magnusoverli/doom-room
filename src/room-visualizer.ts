@@ -195,7 +195,7 @@ export class RoomVisualizer {
         await core.connect(); if (!current()) return;
         await this.read(connection, 'sendspin/pair_web_player', { pairing_token: core.pairingToken });
         if (!current()) return;
-        await (this.deps.configure ?? configureBrowserPlayer)(connection, core.clientId, name, current);
+        await (this.deps.configure ?? configureBrowserPlayer)(connection, core.clientId, name, current, true);
         await this.writes.drain(); if (!current()) return;
         this.failures = 0;
         this.state = 'ready'; this.message = `Add “${name}” to your MA speaker group, then select that group as the room output.`;

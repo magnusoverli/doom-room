@@ -64,7 +64,7 @@ Room changes and audio commands have distinct serialization boundaries. Network 
 - Opt-in automatic play is the only Play the server starts itself. It follows natural completion only, plays the selected participant's first upcoming saved selection through the same checks, and is never retried.
 - Queue/item identity establishes ownership. Events prompt authoritative checks; they do not independently establish completion or ownership.
 - Natural completion requires the same safe owned item, previously playing, and MA’s explicit `ended` state. Presentation clocks never advance turns.
-- External takeover invalidates app ownership without stopping foreign audio. Uncertainty requires explicit recovery.
+- External takeover invalidates app ownership without stopping foreign audio. The output monitor reconciles uncertain playback automatically.
 - Turn, destination, connection, and playback revisions reject stale commands and optimistic browser intentions.
 - Restart drops playback/reveal, retains room/list/settings data, and never resumes audio automatically.
 
@@ -80,7 +80,7 @@ Active speaker selection carries the expected app playback ID and integration re
 
 Handoff uses one `player_queues/transfer` write with the owned source queue and the target's direct queue ID (`player_queues/get`, not group-following `get_active_queue`). Fresh schema/version, audio-target, exact source-item and safe-queue checks precede dispatch. Confirmation verifies the same queue-item/recording/stream, target transport and bounded position, and the cleared source. Command generations fence stale observations; the app playback ID, turn, reveal, catalogue binding, file check and upload lease survive success. Routing/volume caches are refreshed without changing volume.
 
-An unconfirmed transfer retains both source and target ownership candidates for explicit recovery. Recovery uses direct queue reads and stops only exact, verified owned items, with readback and no automatic restart or transfer retry. A confirmed move is installed in runtime even if saving the destination fails: `destinationSavePending` blocks further setup/routing changes until a speaker refresh durably rewrites that route. This is a runtime save-reconciliation flag, not a persisted playback session; restart still drops ownership and never controls audio automatically. `tests/speaker-transfer.test.ts` uses independent queues and memory stores, including persistence failure injection.
+An unconfirmed transfer retains both source and target identities for direct queue inspection. Automatic reconciliation releases uncertain routing without sending Stop, Play or another transfer. A confirmed move is installed in runtime even if saving the destination fails: `destinationSavePending` blocks further setup/routing changes until a speaker refresh durably rewrites that route. This is a runtime save-reconciliation flag, not a persisted playback session; restart still drops ownership and never controls audio automatically. `tests/speaker-transfer.test.ts` uses independent queues and memory stores, including persistence failure injection.
 
 ### Music Assistant catalogue and queue handling
 
@@ -92,9 +92,9 @@ An unconfirmed transfer retains both source and target ownership candidates for 
 6. **Monitoring cost:** background volume reads are limited to once per 15 seconds, with player events and explicit operations refreshing sooner. Ownership and readiness reads remain authoritative.
 7. **Provider transparency:** `catalogue-grouping.ts` combines compatible artist/album metadata into navigable browse groups, retaining every provider reference for union browsing. Known identity and edition conflicts remain separate. Recording substitution requires IDs or mappings, not browse matches or matching names. `recording-identity.ts` persists private evidence and bounded equivalents without library mutations; public references remain participant-bound and opaque. Existing saved choices continue to load.
 
-Explicit recovery performs a fresh connection/speaker inspection after releasing the command lock, rather than acknowledging readiness from a cached failed inspection. Observation and configuration revisions prevent older inspections from undoing the recovered status.
+After a fresh connection and speaker inspection, the output monitor rechecks the exact queue outside the command lock. Command generation and configuration revision fence late results. The app restores verified catalogue playback, never reacquires a suspended upload, and treats a null queue plus a missing player on the same server as deletion. Selecting a replacement without transfer is bound to the old playback ID and settings revision.
 
-`src/playback-problem.ts` defines fixed, sanitized problem codes, messages and whether recovery is required. Room and integration views retain the legacy `playbackIssue` string and add `playbackProblem`; public display views expose neither. The UI shows the specific reason and offers recovery only when required. External playback changes and a confirmed protective queue-policy stop retain the turn without requesting unnecessary recovery. Unconfirmed stops retain ownership and never advance the turn. Settings shows the problem directly and its diagnostic code under **Details**; no upstream exception, token, source URL or private recording metadata is included.
+`src/playback-problem.ts` defines fixed, sanitized problem codes, messages and whether automatic reconciliation is required. Room and integration views retain the legacy `playbackIssue` string and add `playbackProblem`; public display views expose neither. Settings shows the problem and its diagnostic code under **Details**; no upstream exception, token, source URL or private recording metadata is included.
 
 ## Speaker inventory and readiness
 

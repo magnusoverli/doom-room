@@ -133,7 +133,8 @@ test('the same song can move again, using the currently owned source rather than
 
 for (const version of ['2.10.6', '2.10.7', '2.fixture']) test(`handoff does not mutate an unqualified MA release (${version})`, async t => {
   const f = await fixture(t); f.remote.info.server_version = version; await f.manager.check(f.manager.view().revision);
-  assert.equal(f.manager.view().speakerChangesBlocked, true); f.remote.calls.length = 0;
+  assert.equal(f.manager.view().speakerChangesBlocked, false);
+  assert.equal(f.manager.view().selectWithoutTransfer, true); f.remote.calls.length = 0;
   await assert.rejects(f.move(), /2.10.8 or later/);
   assert.equal(f.writes().length, 0); assert.equal(f.remote.queue.state, 'playing'); assert.equal(f.adapter.requiresRecovery, false);
 });
@@ -168,7 +169,8 @@ for (const outcome of ['not-applied', 'source-cleared', 'wrong-position', 'wrong
   await assert.rejects(operation('test-transfer', () => f.move(), 350), /Moving playback could not be confirmed/);
   assert.equal(f.writes().filter(c => c.command === 'player_queues/transfer').length, 1);
   assert.equal(f.writes().length, 1); assert.equal(f.adapter.problem?.code, 'transfer-unconfirmed');
-  assert.equal(f.manager.view().speakerChangesBlocked, true); assert.equal(f.host().turnId, turn);
+  assert.equal(f.manager.view().speakerChangesBlocked, false);
+  assert.equal(f.manager.view().selectWithoutTransfer, true); assert.equal(f.host().turnId, turn);
   assert.equal(f.manager.view().destination?.id, 'sonos:room');
   await f.manager.recoverPlayback(f.manager.view().revision);
   assert.equal(f.adapter.requiresRecovery, false); assert.equal(f.host().turnId, turn);

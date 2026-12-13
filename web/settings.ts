@@ -127,7 +127,8 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
     }
     return changed;
   }
-  const connectDisabled = () => busy || !online || !urlDraft.trim() || authPending || Boolean(settings?.settingsChangesBlocked);
+  const connectionBlocked = () => Boolean(settings?.connectionChangesBlocked ?? settings?.settingsChangesBlocked);
+  const connectDisabled = () => busy || !online || !urlDraft.trim() || authPending || connectionBlocked();
   function connectButton(text: string) {
     const button = nodes.el(`connect-${text}`, 'button', text, settings?.tokenConfigured ? 'secondary' : ''); prop(button, 'type', 'button'); prop(button, 'disabled', connectDisabled());
     button.onclick = () => {
@@ -207,7 +208,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       if (settings.status === 'error') { const failure = v.el('connection-failure', 'p', settings.message, 'error'); attr(failure, 'role', 'alert'); connectionNodes.push(failure); }
       else if (settings.status !== 'checked') connectionNodes.push(v.el('checking-connection', 'p', 'Connection saved. Checking Music Assistant…', 'muted small'));
       const change = action(editConnection ? 'Close connection settings' : 'Change connection', async () => { editConnection = !editConnection; }, true);
-      prop(change, 'disabled', change.disabled || Boolean(settings.settingsChangesBlocked)); connectionNodes.push(change);
+      prop(change, 'disabled', change.disabled || connectionBlocked()); connectionNodes.push(change);
       if (editConnection) connectionNodes.push(action('Find Music Assistant', async () => { await loadSetup(true); apply(await request('')); }, true));
       const actions = v.get('connection-actions', () => { const node = actionGroup(); node.classList.add('settings-connection-actions'); return node; });
       const disconnect = action('Disconnect', async () => {
@@ -218,7 +219,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       disconnect.classList.add('danger');
       children(actions, connectButton('Reconnect Music Assistant'), disconnect);
       if (editConnection || settings.status === 'error') connectionNodes.push(actions);
-      for (const control of actions.querySelectorAll('button')) prop(control, 'disabled', control.disabled || Boolean(settings.settingsChangesBlocked));
+      for (const control of actions.querySelectorAll('button')) prop(control, 'disabled', control.disabled || connectionBlocked());
       if (settings.tokenExpiresAt) connectionNodes.push(v.el('expiry', 'p', `Authorization expires ${new Date(settings.tokenExpiresAt).toLocaleDateString()}.`, 'muted small'));
       if (!settings.destination && settings.status === 'checked') {
         const next = v.el('choose-speaker', 'button', 'Choose a speaker'); prop(next, 'type', 'button'); next.onclick = () => sections.show('playback'); connectionNodes.push(next);
@@ -258,7 +259,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       const tokenHelp = v.el('token-help', 'p', 'Create a token in Music Assistant → Settings → Profile.', 'muted field-hint'); prop(tokenHelp, 'id', 'ma-token-help');
       attr(token.input, 'aria-describedby', tokenHelp.id);
       children(token.group, token.group.firstElementChild!, token.input, tokenHelp, location.protocol !== 'https:' && v.el('token-security', 'p', 'This connection uses HTTP. Use HTTPS to protect the access token on shared Wi-Fi.', 'settings-security-note'));
-      const save = v.el('save', 'button', 'Save connection'); prop(save, 'type', 'submit'); prop(save, 'disabled', busy || !online || Boolean(settings.settingsChangesBlocked)); prop(save, 'id', 'ma-save');
+      const save = v.el('save', 'button', 'Save connection'); prop(save, 'type', 'submit'); prop(save, 'disabled', busy || !online || connectionBlocked()); prop(save, 'id', 'ma-save');
       const controls = v.get('save-actions', () => actionGroup('form')); children(controls, save);
       children(form, token.group, controls);
       form.onsubmit = event => {
@@ -282,7 +283,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       const login = v.el('auth-link', 'a', 'Open Music Assistant sign-in', 'button secondary'); attr(login, 'href', loginUrl); prop(login, 'target', '_blank'); prop(login, 'rel', 'noopener noreferrer'); connectionNodes.push(login);
       connectionNodes.push(action('Cancel sign-in', async () => { await requestJson('/api/host/auth/cancel', {}); authPending = false; loginUrl = ''; notice = signInNotices.cancelled; }, true));
     }
-    if (settings?.settingsChangesBlocked) connectionNodes.push(v.get('connection-blocked', () => { const node = el('p', undefined, 'muted small'); node.append('Finish the current song before changing setup. ', link('Return to host', '/host', 'inline-link')); return node; }));
+    if (connectionBlocked()) connectionNodes.push(v.get('connection-blocked', () => { const node = el('p', undefined, 'muted small'); node.append('Finish the current song before changing setup. ', link('Return to host', '/host', 'inline-link')); return node; }));
     if (settings?.compatibility && !settings.compatibility.supported) connectionNodes.push(v.el('compatibility', 'p', settings.compatibility.message, 'warning small'));
     children(connection, ...connectionNodes);
     const accessNodes: Node[] = [];
@@ -290,7 +291,8 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
     const inventoryState = speakerFreshness.state;
     const updatingSpeakers = refreshingSpeakers || refreshing || inventoryState === 'loading' || inventoryState === 'refreshing';
     const activeOutput = settings?.output.state === 'ready' && !speakerFreshness.ready ? { ...settings.output, state: 'checking' as const } : settings?.output;
-    const speakerState = pendingDestination ? settings?.playbackId ? 'Moving playback…' : 'Selecting…' : busy && busyScope === 'speaker' ? outputStatus.checking : !settings ? 'Loading…' : !online ? 'Connection lost'
+    const moving = settings?.playbackId && !settings.selectWithoutTransfer;
+    const speakerState = pendingDestination ? moving ? 'Moving playback…' : 'Selecting…' : busy && busyScope === 'speaker' ? outputStatus.checking : !settings ? 'Loading…' : !online ? 'Connection lost'
       : inventoryState === 'loading' && activeOutput?.state !== 'recovery' ? 'Loading…'
       : activeOutput?.state === 'ready' ? updatingSpeakers ? 'Updating…' : 'Ready'
       : activeOutput?.state === 'checking' || activeOutput?.state === 'recovery' || activeOutput?.state === 'incompatible' ? outputStatus[activeOutput.state]
@@ -300,7 +302,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
     const destinationNodes: Node[] = [destination.firstElementChild!];
     const report = online && settings?.status === 'checked' ? settings.report : null;
     const availableSpeakers = (online ? inventory?.players ?? report?.players : undefined)?.filter(player => player.available) ?? [];
-    if (pendingDestination) destinationNodes.push(v.el('speaker-description', 'p', `${settings?.playbackId ? 'Moving playback to' : 'Selecting'} ${availableSpeakers.find(player => player.id === pendingDestination)?.name ?? 'speaker'}…`, 'muted small'));
+    if (pendingDestination) destinationNodes.push(v.el('speaker-description', 'p', `${moving ? 'Moving playback to' : 'Selecting'} ${availableSpeakers.find(player => player.id === pendingDestination)?.name ?? 'speaker'}…`, 'muted small'));
     else if (online && activeOutput?.state === 'ready') destinationNodes.push(v.el('speaker-description', 'p', `Active speaker: ${activeOutput.name}`, 'active-destination'));
     else if (activeOutput?.state === 'incompatible') destinationNodes.push(v.el('speaker-description', 'p', `Selected speaker: ${activeOutput.name}. Playback needs a compatible Music Assistant API.`, 'muted small'));
     else if (activeOutput?.state === 'unavailable' && activeOutput.name) destinationNodes.push(v.el('speaker-description', 'p', `${activeOutput.name} is unavailable. Choose another speaker or wait for it to reconnect.`, 'muted small'));
@@ -322,15 +324,16 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       const id = select.value;
       if (busy || select.disabled || !id || id === settings?.destination?.id && settings.output.state === 'ready' && speakerFreshness.ready) return;
       const playbackId = settings?.playbackId;
+      const selectOnly = settings?.selectWithoutTransfer;
       const revision = settings!.revision;
-      if (playbackId && !confirm(`Move the current song to ${availableSpeakers.find(player => player.id === id)?.name ?? 'this speaker'}? There may be a short interruption. This replaces that speaker’s queue and may change active speaker grouping. Your turn and revealed details are kept.`)) {
+      if (playbackId && !selectOnly && !confirm(`Move the current song to ${availableSpeakers.find(player => player.id === id)?.name ?? 'this speaker'}? There may be a short interruption. This replaces that speaker’s queue and may change active speaker grouping. Your turn and revealed details are kept.`)) {
         prop(select, 'value', settings?.destination?.id ?? ''); return;
       }
       const restoreFocus = document.activeElement === select;
       pendingDestination = id;
       void run(async () => {
         try {
-          apply(await request('/destination', { id, revision, ...(playbackId ? { playbackId } : {}) }));
+          apply(await request('/destination', { id, revision, ...(playbackId ? { playbackId } : {}), ...(selectOnly ? { selectOnly } : {}) }));
           notice = settings?.output.state === 'ready' ? `${settings.output.name} is now the active speaker.` : 'Speaker selected. Playback is not ready; check its status below.';
         }
         finally { pendingDestination = ''; }
@@ -372,16 +375,11 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
     children(destination, ...destinationNodes);
     const playbackNodes: Node[] = [];
     if (settings?.playbackIssue) {
-      const requiresRecovery = settings.playbackProblem?.recoveryRequired ?? true;
-      const playback = panel('recovery', requiresRecovery ? 'Playback recovery' : 'Playback status');
-      const recovery = action('Recover playback controls', async () => {
-        if (!confirm('Recover playback controls? This stops the recording only if the app still owns that exact queue item. Externally replaced audio is left untouched. The turn will not advance.')) return;
-        apply(await request('/recover', { revision: settings!.revision })); notice = 'Playback controls recovered. Select a track to start again.';
-      }, true, 'speaker');
+      const playback = panel('recovery', 'Playback status');
       const details = v.el('recovery-details', 'details'); children(details, v.el('recovery-summary', 'summary', 'Details'),
         v.el('recovery-issue', 'p', settings.playbackProblem ? `Diagnostic code: ${settings.playbackProblem.code}` : settings.playbackIssue, 'muted small'));
-      const explanation = settings.playbackProblem?.message ?? 'The speaker may still be playing. Recovery stops only the song this app still controls; other audio is left alone. It does not start music or pass the turn.';
-      children(playback, playback.firstElementChild!, v.el('recovery-note', 'p', explanation, 'warning'), requiresRecovery && recovery, requiresRecovery && details);
+      const explanation = settings.playbackProblem?.message ?? 'Checking playback automatically. The speaker may still be playing.';
+      children(playback, playback.firstElementChild!, v.el('recovery-note', 'p', explanation, 'warning'), details);
       playbackNodes.push(playback);
     }
     playbackNodes.push(destination, visualizer.element, secretPlayback.element, playbackSettings.element, autoplaySettings.element); accessNodes.push(onlineInvitations.element, addresses.render());

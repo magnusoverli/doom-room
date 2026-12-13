@@ -50,7 +50,7 @@ The room display downloads an encrypted 1024-pixel cover and 160-pixel artist po
 - Trusted Supervisor discovery can relocate the same server automatically; mDNS results are suggestions, not permission to send retained credentials to an unknown server.
 - To replace a server, use **Disconnect**, then connect the replacement. Old-source list entries remain saved but unavailable rather than being silently rebound.
 
-Connection settings are guarded while the app owns playing, paused, or uncertain playback. Finish or recover that playback first. Disconnecting forgets the token in this app; it does not revoke the token in MA.
+Connection settings are guarded during playback. If the connection itself fails and playback cannot be verified, the host can repair the connection in Settings. Saving a replacement connection releases the previous playback controls without stopping audio. Disconnecting forgets the token in this app; it does not revoke the token in MA.
 
 ## Playback and recovery
 
@@ -58,7 +58,9 @@ An explicit Play replaces the selected destination’s queue with one recording 
 
 Natural turn advancement requires an authoritative completion flag for the exact app-owned item, previously observed playing. Elapsed-time estimates, an idle queue alone, pauses, and failed commands cannot advance the turn.
 
-External queue changes or unverified source changes invalidate app playback and conceal its details. When ownership is uncertain, use **Recover playback controls** in Settings. Recovery stops only the exact item if it is still owned, clears uncertainty, and neither restarts music nor advances the turn. Avoid repeated Play requests while resolving an uncertain result.
+When playback is uncertain, Doom Room conceals public song details and automatically checks Music Assistant. It restores controls for a verified catalogue song or releases obsolete ownership. Reconnection never repeats a playback command or advances the turn.
+
+Music Assistant controls group volume. Doom Room watches group and member updates and allows time for the group reading to catch up. Where Music Assistant offers it, Doom Room sets the silent visualizer’s volume control to **None** so its stored level does not determine the group volume. Audible browser speakers keep their own volume controls.
 
 Restart drops playback ownership and reveal. It never reclaims or resumes a Music Assistant queue automatically. Finish app-owned playback before updates.
 

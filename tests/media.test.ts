@@ -325,6 +325,25 @@ test('volume respects selected group semantics and unsupported destinations', as
   await assert.rejects(api.setVolume('sonos:room', 25), status(422));
 });
 
+test('late group volume and member-only events converge without reverting or repeating a write', async t => {
+  const f = await fixture(); t.after(f.close);
+  const player = f.remote.player;
+  player.type = 'group'; player.group_members = ['receiver', 'phone'];
+  await f.adapter.refresh(); assert.equal(f.host().volume?.level, 40);
+  f.remote.clampVolume(40);
+  await f.engine.setVolume(25, f.host().turnId!);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() }); t.mock.timers.tick(2000);
+  await f.adapter.refresh(); await f.adapter.refresh();
+  assert.equal(f.host().volume?.level, 25); assert.equal(f.host().volume?.pending, true);
+  player.group_volume = 25; await f.adapter.refresh();
+  assert.equal(f.host().volume?.pending, undefined);
+  player.group_volume = 32;
+  f.remote.notify('player_updated', 'phone', { volume_level: 32 });
+  for (let i = 0; i < 100 && f.host().volume?.level !== 32; i++) await delay(10);
+  assert.equal(f.host().volume?.level, 32);
+  assert.equal(f.remote.calls.filter(c => c.command === 'players/cmd/group_volume').length, 1);
+});
+
 test('slow optional volume reads do not stall queue progress or overwrite a newer volume change', async t => {
   const f = await fixture(); t.after(f.close);
   const track = await findTrack(f.engine, f.alex, 'fixture');

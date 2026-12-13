@@ -71,11 +71,12 @@ async function pair(connection: SpeakerConnection, token: string) {
   finally { transport.close(); }
 }
 
-/** Patch only this paired player's display settings; MA still owns groups and playback. */
-export async function configureBrowserPlayer(connection: SpeakerConnection, clientId: string, name: string, current: () => boolean): Promise<{ preferredFormat?: string } | void> {
+/** Only the silent room analyser should opt out of Music Assistant group volume. */
+export async function configureBrowserPlayer(connection: SpeakerConnection, clientId: string, name: string, current: () => boolean, silent = false): Promise<{ preferredFormat?: string } | void> {
   const transport = new MusicAssistantTransport(connection.origin, connection.token, 20_000);
   const schema = z.object({ player_id: z.literal(clientId), name: z.string().nullable().optional(),
     values: z.object({ hide_in_ui: z.object({ value: z.boolean().nullable() }),
+      volume_control: z.object({ value: z.string().nullable(), options: z.array(z.object({ value: z.string() })) }).nullish().catch(undefined),
       preferred_sendspin_format: z.object({ value: z.string().nullable() }).optional() }) });
   try {
     const config = schema.parse(await transport.read('/api', 'config/players/get', { player_id: clientId }));
@@ -85,6 +86,12 @@ export async function configureBrowserPlayer(connection: SpeakerConnection, clie
     if (config.values.hide_in_ui.value !== false) values.hide_in_ui = false;
     const saved = Object.keys(values).length ? schema.parse(await transport.read('/api', 'config/players/save', { player_id: clientId, values })) : config;
     if (saved.name !== name || saved.values.hide_in_ui.value !== false) throw new Error('Browser player settings were not confirmed.');
+    const volume = saved.values.volume_control;
+    if (silent && current() && volume?.value !== 'none' && volume?.options.some(option => option.value === 'none')) {
+      // Optional: a server may advertise the option but restrict configuration writes.
+      try { await transport.read('/api', 'config/players/save', { player_id: clientId, values: { volume_control: 'none' } }); }
+      catch { /* Keep the analyser connected even without permission to change volume control. */ }
+    }
     const preferred = saved.values.preferred_sendspin_format?.value;
     return { preferredFormat: preferred && /^(automatic|(opus|flac|pcm):\d{4,6}:\d{1,2}:\d)$/.test(preferred) ? preferred : undefined };
   } finally { transport.close(); }
