@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.1.20] — 2026-12-14
+
 - On phones, the playlist now scrolls with the page instead of inside a small box, so you see more of it at once. Closing search returns to where you were, with your next pick still in view.
 - **Previously played** and **Removed** appear once they have songs, instead of as empty sections.
 - Display names are now unique, ignoring case and spacing. Typing a name that is already taken on the join page asks whether it is you and offers that user's PIN entry, instead of creating a second user with the same name. Users who already share a name keep it.
