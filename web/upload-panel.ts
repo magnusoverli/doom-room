@@ -136,6 +136,16 @@ export class UploadPanel {
     } catch (error) { if (epoch === this.epoch) this.error = error instanceof Error ? error.message : 'The previous file could not be cleared. Choose the file again. Your playlist is kept.'; }
     finally { if (epoch === this.epoch) { this.discarding = false; this.changed(); } }
   }
+  /** The reviewed song is not wanted after all: its file is deleted and nothing joins the playlist. */
+  private async discardReview() {
+    if (!this.uploadId || !confirm('Discard this uploaded song? It has not been added to your playlist.')) return;
+    const focused = this.element.contains(document.activeElement);
+    await this.discard();
+    if (this.uploadId) return;
+    this.text = { title: '', artist: '', album: '' }; this.notice = 'Upload discarded.'; this.changed();
+    // The review is gone: keep focus in the panel, on choosing a file.
+    if (focused) this.element.querySelector<HTMLButtonElement>(':scope > button')?.focus({ preventScroll: true });
+  }
   private button(label: string, action: () => void | Promise<void>, disabled = false) {
     const button = el('button', label, 'secondary'); button.type = 'button'; button.disabled = disabled;
     button.onclick = () => { void action(); }; return button;
@@ -207,8 +217,12 @@ export class UploadPanel {
       }
       const add = v.get('add', () => { const node = el('button', this.replacement ? 'Replace song' : 'Add to list'); node.type = 'submit'; return node; });
       prop(add, 'disabled', disabled || Boolean(this.library.view?.reviewEntryId));
+      // A replacement's dialog has its own Cancel.
+      const discard = v.get('discard', () => this.button('Discard', () => this.discardReview()));
+      prop(discard, 'disabled', disabled);
+      const actions = v.el('preview-actions', 'div', undefined, 'upload-preview-actions'); children(actions, add, !this.replacement && discard);
       children(form, v.el('preview-title', 'h3', 'Review uploaded song'), heading, ...fields,
-        v.el('unsaved', 'p', 'Uploaded, not yet saved. Artist and album are optional.', 'muted small'), add);
+        v.el('unsaved', 'p', 'Uploaded, not yet saved. Artist and album are optional.', 'muted small'), actions);
       form.onsubmit = event => {
         event.preventDefault();
         if (disabled || this.library.saving || this.library.pending || this.library.view?.reviewEntryId || this.uploadId !== preview.id) return;

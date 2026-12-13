@@ -19,7 +19,7 @@ Supported extensions are `.mp3`, `.m4a`, `.flac`, `.wav`, `.aif`, `.aiff`, `.ogg
 1. Join the room and choose **Upload a song**.
 2. Select one file and wait for upload and processing to finish.
 3. Review the details and correct the text if needed.
-4. Choose **Add to list** and wait for **Saved**.
+4. Choose **Add to list** and wait for **Saved**, or **Discard** to delete the upload without adding it.
 5. During the current participant’s turn, select **Play your next pick** (**Play pick** on phones) in the player to play the first song in the list.
 
 Upload completion alone is not a saved list entry. Uploading does not change the turn or start audio. Once saved, the phone can disconnect; the file is stored by the app. Text corrections do not rewrite the original audio.
@@ -40,7 +40,7 @@ Failed uploads show their error for the current attempt, not again after refresh
 
 The app automatically checks uncertain upload responses and restores completed uploads and edited review text after a reload or reconnection. An incomplete transfer may require choosing the file again. Adding to the playlist and retrying an unconfirmed save remain explicit; the app does not automatically resend files or audio commands, or duplicate an acknowledged entry.
 
-Upload progress is shown until processing finishes. Use **Choose another file** afterward to replace an unsaved selection. The app handles cleanup internally and never deletes a file referenced by a saved track. Completed uploads not added to a list expire after seven days if they cannot be cleaned up sooner. Saved files do not expire.
+Upload progress is shown until processing finishes. Use **Choose another file** afterward to replace an unsaved upload, or **Discard** to delete it. The app handles cleanup internally and never deletes a file referenced by a saved track. Completed uploads not added to a list expire after seven days if they cannot be cleaned up sooner. Saved files do not expire.
 
 ## Storage and deletion
 

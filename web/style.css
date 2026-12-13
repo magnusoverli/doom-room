@@ -352,6 +352,8 @@ body:has(.saved-tracks.is-sorting) { cursor:grabbing; }
 .upload-preview .field { min-width:0; }
 .upload-preview .field input { width:100%; min-width:0; box-sizing:border-box; }
 .upload-panel .actions { flex-wrap:wrap; margin-top:12px; }
+.upload-preview-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.upload-preview-actions > button { flex:1 1 8rem; min-height:44px; }
 .upload-panel button { max-width:100%; white-space:normal; }
 @media(prefers-reduced-motion:reduce) {
   html { scroll-behavior:auto; }
