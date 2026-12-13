@@ -22,6 +22,7 @@ import { requestJson } from './request';
 import { CatalogueController, catalogueIdentity } from './catalogue-controller';
 import { participantEvents } from './participant-events';
 import { BrowseHistory } from './browse-history';
+import { TurnBar } from './turn-bar';
 import { copyButton } from './copy-text';
 import { appPath, pagePath, setGuestOrigin } from './paths';
 import { joinPanel } from './join-panel';
@@ -197,6 +198,7 @@ const playback = page === 'host' ? new Playback({ ...playbackOptions, role: 'hos
   stop: (turnId, playbackId) => { player.cancel(); return mutate('/api/host/stop', { turnId, playbackId }); },
 }) : page === 'participant' ? new Playback({ ...playbackOptions, role: 'participant',
   playFirst: () => playFirstSelection(),
+  find: () => findSong(),
   next: () => playFirstSelection(false),
   seek: position => run(async () => {
     const current = view; const song = current?.ownPlayback;
@@ -226,14 +228,36 @@ listeningOrder.setManagement(page === 'host' ? {
 } : undefined);
 const pageContent = el('div', undefined, 'app-content'); pageContent.id = 'main-content'; pageContent.tabIndex = -1;
 root.replaceChildren(pageContent);
+const turnBar = page === 'participant' ? new TurnBar({ play: () => playFirstSelection(), find: () => findSong() }) : undefined;
+if (turnBar) root.append(turnBar.element);
+/** Your turn with nothing saved: search, on phones as the sheet with the keyboard up. */
+function findSong() {
+  if (stackedLayout()) { openSearch(); return; }
+  document.getElementById('music-find')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  document.getElementById('catalogue-search')?.focus({ preventScroll: true });
+}
+/** The turn bar follows the player's own state: your turn, with no song of yours started yet. */
+function updateTurnBar() {
+  if (!turnBar) return;
+  const current = view?.me ? view : undefined; const own = current?.myTurn ? player.project(current).ownPlayback : undefined;
+  const next = library.view?.upcoming[0]; const permitted = Boolean(realtime && current?.connected && current.myTurn);
+  turnBar.observe(root.querySelector('#participant-player'));
+  turnBar.update({
+    active: Boolean(current?.myTurn && (!own || own.status === 'stopped')), next: next?.title, starting: player.starting, searching: searchOpen,
+    ready: Boolean(next && next.sourceAvailable !== false && permitted && current?.catalogue?.playbackAvailable
+      && !library.loading && !library.stalled && !library.view?.reviewEntryId),
+  });
+}
 /** The tab title says when it is your turn, also from another app's tab switcher. */
 function updateTitle() {
   const title = `${page === 'participant' && view?.me && view.myTurn ? '● Your turn · ' : ''}${pageTitles[page]} · ${productName}`;
   if (document.title !== title) document.title = title;
 }
-/** Your turn just started: a short vibration where supported, and a highlight on the player. */
+/** Your turn just started: a short vibration where supported, and a highlight on the player, or on the turn bar
+ * when the player is out of sight. */
 function turnArrived() {
   try { navigator.vibrate?.([180, 90, 180]); } catch { /* Vibration is optional and often unavailable. */ }
+  turnBar?.pulse();
   const card = root.querySelector<HTMLElement>('#participant-player'); if (!card) return;
   card.classList.remove('turn-arrived'); void card.offsetWidth; card.classList.add('turn-arrived');
   setTimeout(() => card.classList.remove('turn-arrived'), 2600);
@@ -534,6 +558,7 @@ function renderParticipantPlayer() {
   const card = root.querySelector('.playback-card');
   if (page !== 'participant' || !view?.me || !card || root.querySelector('.app-content > .error')) { render(); return; }
   const current = view; holdBelowPlayer(() => renderPlayback(current));
+  updateTurnBar();
   // Starting a track changes availability, not the search/list layout or their DOM state.
   for (const control of root.querySelectorAll<HTMLButtonElement>('[data-player-ready]')) prop(control, 'disabled', control.dataset.playerReady !== 'true' || player.starting);
 }
@@ -905,6 +930,7 @@ function render() {
     const shift = playerCard.getBoundingClientRect().bottom - playerBefore.bottom;
     if (Math.abs(shift) >= 1) window.scrollBy({ top: shift, behavior: 'instant' });
   }
+  updateTurnBar();
 }
 async function init() {
   render();
@@ -968,7 +994,7 @@ return () => {
   listeningOrder.setDisplayInvitation();
   realtime = false; player.cancel(); catalogue.cancel(); resetCatalogueTask();
   stream?.close(); stream = undefined; library.stop(); music.stopUploads(); releaseEvents();
-  playback?.clear(); publicRoom?.destroy(); browseHistory?.destroy();
+  playback?.clear(); publicRoom?.destroy(); browseHistory?.destroy(); turnBar?.destroy();
   turnAnnouncement.remove(); searchAnnouncement.remove(); delete document.body.dataset.musicSearch;
   root.replaceChildren();
 };

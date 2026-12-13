@@ -24,6 +24,8 @@ type HostOptions = CommonOptions & {
 type ParticipantOptions = CommonOptions & {
   role: 'participant';
   playFirst(): void;
+  /** Phones, your turn with an empty playlist: opens search in the place of Play pick. */
+  find(): void;
   /** Plays the next saved song at once, keeping the turn: the "continue this playlist" song-end mode. */
   next(): void;
   /** Moves the participant's playing song; settles once the speaker's answer is in. */
@@ -219,13 +221,21 @@ export class Playback {
     attr(controls, 'role', 'group'); attr(controls, 'aria-label', 'Playback controls');
     const play = this.options.role === 'participant' ? this.button('player-play-next', 'Play first selection', () => {
       if (this.options.role !== 'participant') return;
-      if (this.nextTrackMode(this.state)) this.options.next(); else this.options.playFirst();
+      if (!this.state?.firstSelection) this.options.find();
+      else if (this.nextTrackMode(this.state)) this.options.next(); else this.options.playFirst();
     }, true) : undefined;
     if (play) {
       const next = state.firstSelection; const skip = this.nextTrackMode(state);
       const ready = Boolean(next && next.sourceAvailable !== false && permitted && view.catalogue?.playbackAvailable && state.selectionReady);
-      prop(play, 'hidden', !next); prop(play, 'disabled', !ready || starting); attr(play, 'data-player-ready', String(ready));
-      if (skip) {
+      // Desktop removes the button with an empty list, beside its search. Phones keep the slot, so on your turn,
+      // before a song of yours plays, it offers search (participant-player.css shows it): your next step, not a
+      // disabled Play pick.
+      const find = !next && permitted && (!playback || playback.status === 'stopped') && Boolean(view.catalogue?.configured);
+      prop(play, 'hidden', !next); prop(play, 'disabled', find ? starting : !ready || starting);
+      attr(play, 'data-player-ready', find ? undefined : String(ready)); play.classList.toggle('is-find', find);
+      if (find) {
+        prop(play, 'title', 'Your playlist is empty. Search for a song to play.'); this.decorate(play, 'Find a song', 'search', 'Find song');
+      } else if (skip) {
         prop(play, 'title', next ? `Next track: ${next.title}` : 'Your list is empty'); this.decorate(play, 'Next track', 'next', 'Next');
       } else {
         prop(play, 'title', next ? `Play first selection: ${next.title}` : 'Save a track to play it here'); this.decorate(play, 'Play first selection', 'play', 'Play pick');

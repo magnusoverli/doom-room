@@ -42,7 +42,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       // Invoke controls without browser test automation scrolling to them first.
       const click = (selector: string) => page.locator(selector).evaluate(node => (node as HTMLButtonElement).click());
       await page.route('**/api/participant/play', async route => { await pending; await route.continue(); });
-      await songRow(page, layoutSong).locator('.row-actions button:last-child').evaluate(node => (node as HTMLButtonElement).click());
+      await songRow(page, layoutSong).getByRole('button', { name: 'Play', exact: true }).evaluate(node => (node as HTMLButtonElement).click());
       if (phone) await expect(page.locator('.player-pending')).not.toHaveCount(0);
       else await expect(page.getByText('Starting track…', { exact: true })).toBeVisible();
       await unchanged(); await sameWorkspace();

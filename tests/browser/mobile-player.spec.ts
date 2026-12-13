@@ -33,8 +33,9 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 740 }
     try {
       await page.goto('/participant');
       await expect(page.locator('.player-mobile-notice')).toHaveText('Your turn · choose a song');
-      await expect(page.getByRole('button', { name: 'Play pick', exact: true })).toBeVisible();
-      await expect(page.locator('#player-play-next')).toBeDisabled();
+      // An empty playlist on your turn: the Play pick slot offers search instead.
+      await expect(page.getByRole('button', { name: 'Find a song', exact: true })).toBeVisible();
+      await expect(page.locator('#player-play-next')).toBeEnabled();
       await expect(page.locator('.private-now-playing .artist-credit')).toBeHidden();
       await expect(page.locator('#participant-player .output-label')).toBeHidden();
       await expect(page.locator('.player-mobile-privacy')).toBeEmpty();

@@ -84,8 +84,9 @@ export class CatalogueRow {
       const ready = options.online && options.canPlay && track.available && options.playbackAvailable;
       attr(play, 'data-player-ready', String(ready)); prop(play, 'disabled', !ready || options.starting);
       play.onclick = () => options.play(track);
-      // Play exists only during your turn; waiting listeners see just Add to list.
-      children(controls, add, options.canPlay && play); children(row, info, controls);
+      // Play exists only during your turn, to the left of Add: Add keeps its place at the row's end in every
+      // state, so a thumb used to adding never starts a song for the room. Waiting listeners see just Add.
+      children(controls, options.canPlay && play, add); children(row, info, controls);
     }
     return row;
   }

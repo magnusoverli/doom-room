@@ -6,6 +6,9 @@
 - **Previously played** and **Removed** appear once they have songs, instead of as empty sections.
 - Display names are now unique, ignoring case and spacing. Typing a name that is already taken on the join page asks whether it is you and offers that user's PIN entry, instead of creating a second user with the same name. Users who already share a name keep it.
 - The join page lists existing users alphabetically, and its hint matches whether you are joining as someone new or continuing as yourself.
+- On phones, a **Your turn** bar appears at the bottom of the screen when your turn starts while search covers the player or you have scrolled past it, with **Play pick** for your next song.
+- With an empty playlist on your turn, the phone player offers **Find song**, which opens search, instead of a disabled **Play pick**.
+- In search results, **Play** now sits to the left of **Add** during your turn, so **Add** keeps its place at the end of the row.
 
 ## [2.1.19] — 2026-12-13
 

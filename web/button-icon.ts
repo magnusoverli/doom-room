@@ -7,6 +7,7 @@ const paths = {
   reveal: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   advance: 'M4 12h16M14 6l6 6-6 6',
   add: 'M12 5v14M5 12h14', check: 'M5 12l4 4L19 6', progress: 'M12 3a9 9 0 1 1-9 9',
+  search: 'M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13ZM15.5 15.5 20 20',
 };
 export type ButtonIcon = keyof typeof paths;
 
