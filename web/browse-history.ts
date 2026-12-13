@@ -8,6 +8,10 @@ export class BrowseHistory<T> {
     window.addEventListener('popstate', this.pop);
   }
   remember() { if (this.current) this.snapshots.set(this.current, this.read()); }
+  /** A closed phone search must not be restored by browser Forward. */
+  discardForward() {
+    for (const key of this.snapshots.keys()) if (key > this.current) this.snapshots.delete(key);
+  }
   reset() {
     this.snapshots.clear(); this.current = ++this.key;
     this.snapshots.set(this.current, this.read());

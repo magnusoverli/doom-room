@@ -114,7 +114,7 @@ test('saved-list changes update the player selection without adding playback con
     expect(await input.evaluate(node => [(node as HTMLInputElement).selectionStart, (node as HTMLInputElement).selectionEnd])).toEqual([2, 6]);
     await expect(page.locator('.preparation-list').getByRole('button', { name: /^(Play|Pause|Resume|Finish turn)/, includeHidden: true })).toHaveCount(0);
     expect((await (await page.request.get('/api/participant/state')).json()).ownPlayback).toBeNull();
-    await closeSearch(page); await expect(input).toHaveValue('Keep this query');
+    await closeSearch(page); await expect(page.locator('#catalogue-search')).toHaveValue('');
     await page.locator('.playback-card').getByRole('button', { name: 'Play pick', exact: true }).click();
     await expect(page.locator('.playback-card').getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
     await expect(page.locator('.list-count')).toHaveText('2 tracks');

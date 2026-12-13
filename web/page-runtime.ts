@@ -75,8 +75,6 @@ let trackNotices: string[] = [];
 let searchOpen = false;
 /** History entries added since the sheet opened, so Done can return to the page in one step. */
 let sheetDepth = 0;
-/** The latest top-level search, shown again when the sheet reopens. */
-let lastSearch: ReturnType<typeof browseSnapshot> | undefined;
 /** Playlist length when the sheet opened: Done shows the songs added since. */
 let openedWith = 0;
 const browseSnapshot = () => ({ results, searchText, searchDone, artists, albums, chosenArtist, chosenAlbum,
@@ -85,19 +83,19 @@ function setSearchOpen(open: boolean) {
   searchOpen = open; if (!open) sheetDepth = 0;
   if (page === 'participant') document.body.dataset.musicSearch = open ? 'open' : 'closed';
 }
-/** Leaves the sheet without history traversal, when its history entries are being discarded. */
-function forgetSearch() { setSearchOpen(false); lastSearch = undefined; }
 /** Restores a browse snapshot; without one, clears all results (optionally keeping the typed query). */
 function restoreBrowse(snapshot?: ReturnType<typeof browseSnapshot>, query = snapshot?.searchText ?? '') {
   results = snapshot?.results ?? []; searchText = query; searchDone = snapshot?.searchDone ?? false;
   artists = snapshot?.artists ?? []; albums = snapshot?.albums ?? []; chosenArtist = snapshot?.chosenArtist; chosenAlbum = snapshot?.chosenAlbum;
   artistNotices = snapshot?.artistNotices ?? []; albumNotices = snapshot?.albumNotices ?? []; trackNotices = snapshot?.trackNotices ?? [];
 }
+function resetBrowse(snapshot?: ReturnType<typeof browseSnapshot>) {
+  catalogue.cancel(); catalogue.unprepare(); resetCatalogueTask();
+  restoreBrowse(snapshot);
+}
 const browseHistory = page === 'participant' ? new BrowseHistory(browseSnapshot, snapshot => {
-  catalogue.cancel(); resetCatalogueTask();
-  // Closing keeps the latest search for the next time the sheet opens, not the results from before it opened.
   const closing = searchOpen && !snapshot?.searchOpen;
-  restoreBrowse(closing ? lastSearch : snapshot);
+  resetBrowse(closing ? undefined : snapshot);
   setSearchOpen(Boolean(snapshot?.searchOpen)); sheetDepth = snapshot?.sheetDepth ?? 0;
   render(); window.scrollTo({ top: snapshot?.scroll ?? 0, behavior: 'instant' });
   if (closing) searchClosed();
@@ -106,6 +104,7 @@ const browseHistory = page === 'participant' ? new BrowseHistory(browseSnapshot,
 function openSearch(focus = true) {
   if (!searchOpen && browseHistory) {
     browseHistory.remember(); // The page as it was, with its scroll position, for Back and Done.
+    resetBrowse();
     openedWith = library.view?.upcoming.length ?? 0;
     setSearchOpen(true); sheetDepth = 1;
     render(); window.scrollTo({ top: 0, behavior: 'instant' });
@@ -118,9 +117,11 @@ function openSearch(focus = true) {
 function closeSearch() {
   if (!searchOpen) return;
   if (browseHistory && sheetDepth > 0) { history.go(-sheetDepth); return; }
-  restoreBrowse(lastSearch); setSearchOpen(false); render(); searchClosed();
+  resetBrowse();
+  setSearchOpen(false); render(); searchClosed();
 }
 function searchClosed() {
+  browseHistory?.discardForward();
   // Show the songs added while searching: they join the end of the upcoming list.
   const body = document.getElementById('music-list-body');
   const last = body?.querySelector('ol.saved-tracks > li:last-child');
@@ -270,7 +271,7 @@ const participantAccess = new ParticipantAccess(
     view = undefined; realtime = false; stream?.close(); stream = undefined; player.cancel(); catalogue.cancel(); library.clearIdentity(); music.stopUploads();
     participantNodes.clear(); playback?.clear(); catalogueRows.clear();
     resetCatalogueTask(); restoreBrowse(undefined, searchText);
-    forgetSearch(); browseHistory?.reset();
+    setSearchOpen(false); browseHistory?.reset();
     searchAnnouncement.textContent = '';
     void loadUsers();
   }, render,
@@ -375,7 +376,6 @@ async function runCatalogue(action: CatalogueAction, replace = false) {
       }
       // Ordinary renders keep the viewport; a successful search/browse starts a new list.
       if (newList) {
-        if (!chosenArtist) lastSearch = browseSnapshot();
         if (searchOpen) window.scrollTo({ top: 0, behavior: 'instant' }); else showCatalogueStart();
         // The phone sheet keeps one entry per search, so Back leaves search instead of replaying earlier queries.
         if (searchOpen && replace) browseHistory?.remember();
@@ -402,9 +402,8 @@ function accept(next: View) {
   if (view?.volume?.revision === next.volume?.revision && (view?.volume?.generation ?? 0) > (next.volume?.generation ?? 0)) next = { ...next, volume: view!.volume };
   if (catalogueIdentity(view) !== catalogueIdentity(next)) {
     catalogueRows.clear();
-    catalogue.cancel();
-    resetCatalogueTask(); restoreBrowse();
-    forgetSearch(); browseHistory?.reset();
+    resetBrowse();
+    setSearchOpen(false); browseHistory?.reset();
     if (page === 'participant') void library.refresh();
   }
   // Position/volume snapshots do not rebuild browsing forms or reload all artwork.
@@ -597,10 +596,14 @@ function participant() {
   const input = v.get('input', () => { const node = el('input'); node.type = 'search'; node.enterKeyHint = 'search'; node.required = true; node.maxLength = 200; node.id = 'catalogue-search'; node.setAttribute('aria-label', 'Search catalogue'); node.oninput = () => { searchText = node.value; }; return node; });
   prop(input, 'placeholder', 'Search for an artist'); prop(input, 'value', searchText); prop(input, 'disabled', !connected);
   const submit = v.get('submit', () => { const node = el('button'); node.id = 'catalogue-search-submit'; node.type = 'submit'; return node; }); text(submit, searching ? 'Searching…' : 'Search'); prop(submit, 'disabled', !realtime || !view.connected || !connected);
-  // Phones only (music-collection.css): empties the field and keeps the keyboard up for the next search.
+  // Cancel pending work too, so a late response cannot refill the cleared list.
   const clear = v.get('clear', () => {
     const node = el('button', '×', 'search-clear'); node.type = 'button'; node.setAttribute('aria-label', 'Clear search');
-    node.onclick = () => { input.value = searchText = ''; input.focus({ preventScroll: true }); }; return node;
+    node.onclick = () => {
+      resetBrowse(); render();
+      window.scrollTo({ top: 0, behavior: 'instant' }); browseHistory?.remember();
+      input.focus({ preventScroll: true });
+    }; return node;
   });
   // Phones draw one pill like the page's "Search for an artist" field: the magnifier, the input and × inside
   // it. The keyboard's Search key submits; the Search button stays for screen readers but out of sight.
@@ -676,14 +679,18 @@ function participant() {
       canPlay: Boolean(view!.myTurn), playbackAvailable: Boolean(view!.catalogue?.playbackAvailable), starting: player.starting,
       play: track => { error = ''; playTrack(track); },
       prepare: selected => catalogue.prepare(kind === 'artist' ? 'albums' : 'tracks', selected.id), unprepare: () => catalogue.unprepare(),
-      browse: selected => { void runCatalogue(async () => {
+      browse: selected => {
+        // Loading removes the current rows and can clamp scrollY to zero.
+        // Capture the position while the selected artist or album is still visible.
         browseHistory?.remember();
-        const response = await catalogue.browse(kind === 'artist' ? 'albums' : 'tracks', selected.id);
-        if (!response) return;
-        if (kind === 'artist') { chosenArtist = selected; chosenAlbum = undefined; albums = response.albums ?? []; albumNotices = response.notices ?? []; results = []; }
-        else { chosenAlbum = selected as CatalogueAlbum; results = response.tracks ?? []; trackNotices = response.notices ?? []; }
-        return true;
-      }); },
+        void runCatalogue(async () => {
+          const response = await catalogue.browse(kind === 'artist' ? 'albums' : 'tracks', selected.id);
+          if (!response) return;
+          if (kind === 'artist') { chosenArtist = selected; chosenAlbum = undefined; albums = response.albums ?? []; albumNotices = response.notices ?? []; results = []; }
+          else { chosenAlbum = selected as CatalogueAlbum; results = response.tracks ?? []; trackNotices = response.notices ?? []; }
+          return true;
+        });
+      },
     });
   };
   const shown = catalogueBusy ? [] : level === 'artist' ? artists : level === 'album' ? albums : results;

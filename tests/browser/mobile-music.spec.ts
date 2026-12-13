@@ -102,8 +102,10 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     await dragSong(page, songs[1]!, songs[0]!);
     await expect(list.locator('.saved-track strong').first()).toContainText('Collection song 1');
 
-    // Reopening shows the last search; Back steps out of an album and an artist, then closes search.
-    await opener.click(); await expect(input).toHaveValue('Fixture artist'); await expect(artistButton).toBeVisible();
+    // Done ends the session, even when closed from inside an album.
+    await opener.click(); await expect(input).toHaveValue(''); await expect(input).toBeFocused();
+    await expect(page.locator('.catalogue-results .track-row')).toHaveCount(0);
+    await input.fill('Fixture artist'); await input.press('Enter');
     await artistButton.click(); await albumButton.click(); await expect(rows).toHaveCount(1 + songs.length);
     // The album action sits beside the heading and adds only missing songs, with all captions inside it.
     const addAlbum = page.locator('.album-add'); await expect(addAlbum).toBeVisible();
@@ -114,6 +116,9 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     await page.goBack(); await expect(albumButton).toBeVisible();
     await page.goBack(); await expect(artistButton).toBeVisible();
     await page.goBack(); await expect(input).toBeHidden(); await expect(list).toBeVisible();
+    await opener.click(); await expect(input).toHaveValue('');
+    await expect(page.locator('.catalogue-results .track-row')).toHaveCount(0);
+    await done.click(); await expect(list).toBeVisible();
     expect((await (await page.request.get('/api/participant/state')).json()).ownPlayback).toBeNull();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/mobile-music-${viewport.width}.png` });
@@ -131,6 +136,8 @@ test('a new search inside phone search replaces the last one, so Back leaves sea
   await input.fill('Fixture artist'); await input.press('Enter');
   await expect(page.getByRole('button', { name: 'View albums by Fixture artist', exact: true })).toBeVisible();
   await page.locator('.search-clear').click(); await expect(input).toHaveValue(''); await expect(input).toBeFocused();
+  await expect(page.locator('.catalogue-results .track-row')).toHaveCount(0);
+  await expect(page.locator('.catalogue-results')).toContainText('Search for an artist, then choose an album and a song.');
   await page.goBack(); await expect(input).toBeHidden(); await expect(page.locator('.preparation-list')).toBeVisible();
 });
 

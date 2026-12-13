@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Start with an empty search each time you open it on a phone. **×** clears both the query and results. Going back from an album or artist restores your place in the previous list.
+
 ## [2.1.13] — 2026-12-13
 
 - Reconnect to Music Assistant automatically after playback interruptions. Controls return when the same catalogue song is verified, without replaying commands or advancing the turn. This replaces the **Recover playback controls** button.
