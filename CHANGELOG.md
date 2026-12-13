@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix duplicate album and single listings across music services when both releases share a title.
+
 ## [2.1.18] — 2026-12-13
 
 - Make release checks for artwork access, visualizer settings and speaker changes reliable on slower runners.

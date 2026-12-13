@@ -452,6 +452,20 @@ test('album browse unions combine provider product IDs while retaining conflicti
     'A clean edition must not prevent matching explicit provider products from merging.');
 });
 
+test('a same-title single does not split the Spotify and Tidal copies of the album or vice versa', () => {
+  const release = (provider: string, type: string): IdentityMedia => ({
+    ...media(provider, type, 'Spelle for De Gale'), artists: [{ name: 'Lars Bremnes' }], year: 2020, album_type: type,
+    metadata: { explicit: provider === 'spotify' ? null : false },
+  });
+  const albums = ['spotify', 'tidal'].map(provider => release(provider, 'album'));
+  const singles = ['spotify', 'tidal'].map(provider => release(provider, 'single'));
+  const unknown = release('other', 'unknown');
+  const rows = (items: IdentityMedia[]) => browseCatalogueItems('album', items).map(group => group.items);
+  assert.deepEqual(rows([albums[0]!, singles[0]!, albums[1]!, singles[1]!]), [albums, singles]);
+  assert.deepEqual(rows([...singles, unknown, ...albums]), [singles, [unknown], albums]);
+  assert.deepEqual(rows([...albums, unknown]), [[...albums, unknown]]);
+});
+
 test('duplicate Korn release rows browse all retained provider products without extra matching requests', async () => {
   const calls: { command?: string; args: Record<string, unknown> }[] = [];
   const release = (provider: string, itemId: string, name: string, year: number, version: string, barcode: string) => ({

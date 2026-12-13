@@ -141,6 +141,21 @@ function evidenceProfile(item: IdentityMedia): string {
     item.artists?.map(external), item.album && [external(item.album), item.album.year ?? null]]);
 }
 
+/** A title can be both an album and its lead single. Compare each format separately
+ * when they collide, keeping unclassified products apart only when ambiguous. */
+function releaseBuckets<T extends IdentityMedia>(groups: T[][]): T[][][] {
+  if (groups.length < 2) return [groups];
+  const byType = new Map<string, T[][]>();
+  for (const group of groups) {
+    // An identity group can include missing types but never two conflicting known types.
+    const type = group.find(item => item.album_type && item.album_type !== 'unknown')?.album_type ?? 'unknown';
+    if (!byType.has(type)) byType.set(type, []);
+    byType.get(type)!.push(group);
+  }
+  const knownTypes = byType.size - (byType.has('unknown') ? 1 : 0);
+  return knownTypes > 1 ? [...byType.values()] : [groups];
+}
+
 export type CataloguePresentation<T> = { items: T[]; matchKind: 'identity' | 'metadata' };
 /** Identity groups first, then compatible metadata buckets. Browse unions are
  * labelled metadata matches rather than recording identity evidence. */
@@ -195,8 +210,8 @@ export function presentCatalogueItems<T extends IdentityMedia>(kind: Kind, items
       result.push({ items: members, matchKind: 'metadata' });
     } else for (const group of groups) result.push({ items: group, matchKind: 'identity' });
   };
-  for (const groups of buckets.values()) {
-    if (complete(groups)) { emit(groups, true); continue; }
+  const combine = (groups: T[][]) => {
+    if (complete(groups)) { emit(groups, true); return; }
     // An unknown bridge must not be assigned arbitrarily to one of two conflicting artists/editions.
     // Keep those known identities separate; only equally evidenced unknown matches may share a display row.
     const byProfile = new Map<string, T[][]>();
@@ -205,6 +220,10 @@ export function presentCatalogueItems<T extends IdentityMedia>(kind: Kind, items
       if (!byProfile.has(key)) byProfile.set(key, []); byProfile.get(key)!.push(group);
     }
     for (const profile of byProfile.values()) emit(profile);
+  };
+  for (const groups of buckets.values()) {
+    if (browse && kind === 'album') releaseBuckets(groups).forEach(combine);
+    else combine(groups);
   }
   return result.sort((a, b) => Math.min(...a.items.map(item => order.get(item)!)) - Math.min(...b.items.map(item => order.get(item)!)));
 }
