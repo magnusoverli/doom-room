@@ -244,6 +244,34 @@ export class PreparationManager {
     catch { throw new AppError(503, 'The list save could not be confirmed. Refresh the list before retrying.'); }
     this.publish(state);
   }
+  /** Look ahead without reserving the head: playlist edits must remain available while it buffers. */
+  watchOwner(ownerId: string, changed: () => void) {
+    this.events.on(ownerId, changed);
+    return () => { this.events.off(ownerId, changed); };
+  }
+  firstFor(ownerId: string) {
+    return this.serial(ownerId, async () => {
+      const state = await (this.store.snapshot?.(ownerId) ?? this.store.load(ownerId));
+      if (!state || state.pendingPlay || !state.order[0]) return;
+      const entry = this.find(state, state.order[0]);
+      if (entry.playbackIds.length >= 1000 || this.sourceAvailable?.(entry.selection) === false) return;
+      return { entryId: entry.id, selection: structuredClone(entry.selection) };
+    });
+  }
+  /** MA already started this exact entry. Never consume the new head after a late edit,
+   * resurrect a cleared/replaced entry, or count a repeated notification twice. */
+  recordTransition(ownerId: string, entryId: string, playbackId: string) {
+    return this.serial(ownerId, async () => {
+      const state = await this.store.load(ownerId);
+      const entry = state?.entries.find(item => item.id === entryId);
+      if (!state || !entry || entry.playbackIds.includes(playbackId)) return;
+      if (state.pendingPlay?.entryId === entryId) throw new AppError(409, 'This song is already starting.');
+      entry.state = 'played'; delete entry.removedAt;
+      entry.playedAt = this.now(); entry.playbackIds.push(input(id, playbackId));
+      state.order = state.order.filter(key => key !== entryId); state.revision++;
+      await this.save(state);
+    });
+  }
   private publish(state: PreparationState) {
     let shared: PreparationView | undefined;
     // Rebuild for each event, including identity/source availability and play state

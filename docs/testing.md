@@ -35,10 +35,10 @@ Record the app version, Home Assistant Core/Supervisor versions, Music Assistant
 Use a designated test speaker or group: Play replaces its current queue and can interrupt existing audio.
 
 - Confirm the exact selected catalogue recording and uploaded audio play on the chosen destination.
-- Check single-track queue behaviour, reveal, speaker/group volume, and explicit turn advancement.
+- Check reveal, speaker/group volume and explicit turn advancement. In automatic modes check that only one future song is staged, edits before buffering replace it, and switching to wait after buffering allows at most that one extra song.
 - Check ordinary and long-paused resume, natural completion, external takeover, automatic reconnection, and selecting a replacement after deleting a playing group.
 - Check both automatic-play modes on the destination, including a group and an uploaded file: natural completion either starts the next participant's first upcoming song or keeps the current participant and continues their playlist. In the latter mode an empty list keeps their turn and waits. Confirm Stop, Finish turn and Skip turn never start another song, each song follows the reveal setting, and changing modes during a pending lookup cancels that start. Automated tests use a synthetic speaker; they do not establish how quickly a real destination accepts Play right after reporting the end of a song.
-- Confirm natural completion advances exactly once and does not start the next participant’s song.
+- In **Pass turn and wait**, confirm idle appears promptly and confirmed completion advances exactly once without starting the next participant’s song.
 
 ### Browsers and devices
 

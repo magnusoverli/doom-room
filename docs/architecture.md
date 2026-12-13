@@ -60,10 +60,10 @@ Room changes and audio commands have distinct serialization boundaries. Network 
 
 ## Playback contract
 
-- Play is explicit, current-turn-authorized, recording-specific, and single-track. Equivalent providers may be resolved before Play; an uncertain Play is never retried through another source.
-- Opt-in automatic play is the only Play the server starts itself. It follows natural completion only, plays the selected participant's first upcoming saved selection through the same checks, and is never retried.
+- Explicit Play is current-turn-authorized and replaces the queue with one recording. Equivalent providers may be resolved before Play; an uncertain Play is never retried through another source.
+- Opt-in automatic play watches the selected owner's private list and stages at most one catalogue selection. MA retains played items, so the owned window is read from the current index. Edits delete the exact future item and verify removal before appending; a committed successor retains its original owner and entry ID.
 - Queue/item identity establishes ownership. Events prompt authoritative checks; they do not independently establish completion or ownership.
-- Natural completion requires the same safe owned item, previously playing, and MA’s explicit `ended` state. Presentation clocks never advance turns.
+- A rolling handoff verifies the previous and successor items, stream source, queue policy, adjacent index and playback continuity. It commits the new turn, playback ID and reveal state together without Stop/Play. At queue end, idle stops presentation immediately and MA’s explicit `ended` flag advances the turn. Presentation clocks never advance turns.
 - External takeover invalidates app ownership without stopping foreign audio. The output monitor reconciles uncertain playback automatically.
 - Turn, destination, connection, and playback revisions reject stale commands and optimistic browser intentions.
 - Restart drops playback/reveal, retains room/list/settings data, and never resumes audio automatically.

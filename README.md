@@ -54,7 +54,7 @@ The host opens **Host desk** to share invitations and arrange the listening orde
 
 There is one persistent room, not separate events or temporary sessions. People, saved lists, and settings survive app restarts; playback and reveal reset. Joining, restarting, **Finish turn** and **Skip turn** never start the next track. **Settings → Playback → When a song ends** lets you pass the turn and wait (the default), play the next participant’s first upcoming song, or continue the current participant’s playlist. Continuing a playlist keeps their turn and waits if the list is empty or the next song cannot play. Finding and playing music needs Music Assistant; until it is connected, search says so.
 
-Pressing Play replaces the selected speaker or group’s queue with one track and may interrupt other audio. The app does not automatically play an entire saved list or album.
+Pressing Play replaces the selected speaker or group’s queue and may interrupt other audio. With automatic play enabled, Doom Room can queue one upcoming catalogue song at a time. Once the speaker has buffered it, playlist and mode changes apply after that song.
 
 ## Access and privacy
 

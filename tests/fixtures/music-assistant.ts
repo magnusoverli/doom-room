@@ -35,7 +35,10 @@ export async function startMusicAssistantFixture(port = 0) {
   let metadataArtistName = 'Metallica';
   let itemNumber = 0;
   const primaryQueue = { queue_id: 'fixture-queue', available: true, active: true, items: 0, state: 'idle', ended: false,
+    current_index: 0, index_in_buffer: 0,
     repeat_mode: 'all', autoplay_enabled: true, shuffle_enabled: true, is_dynamic: false, elapsed_time: 0, elapsed_time_last_updated: Date.now() / 1000, resume_pos: 0, current_item: null as null | { queue_item_id: string; media_item: Omit<typeof track, 'album'> & { album: { name: string } }; streamdetails?: { provider: string; item_id: string; audio_format?: Record<string, unknown> | null } }, next_item: null as unknown };
+  const history: NonNullable<typeof primaryQueue.current_item>[] = [];
+  let commitOnDelete = false;
   const primaryPlayer = { player_id: 'sonos:room', available: true, type: 'player', supported_features: ['volume_set'], volume_control: 'native', volume_level: 30, group_volume: 40, group_members: [] as string[],
     playback_state: 'idle', active_source: null as string | null, active_group: null as string | null, synced_to: null as string | null };
   let speakers = [{ player_id: 'sonos:room', name: 'Living room', available: true }, { player_id: 'sonos:bedroom', name: 'Bedroom', available: true }, { player_id: 'sonos:offline', name: 'Offline room', available: false }];
@@ -212,7 +215,15 @@ export async function startMusicAssistantFixture(port = 0) {
       targetPlayer.playback_state = target.state; targetPlayer.active_source = args.auto_play ? target.queue_id : null;
       notify('queue_updated', target.queue_id, target);
     }
-    else if (command === 'player_queues/items') result = queue.current_item ? [queue.current_item] : [];
+    else if (command === 'player_queues/items') result = queue.current_item
+      ? [...history, queue.current_item, queue.next_item].filter(Boolean).slice(args.offset, args.offset + args.limit) : [];
+    else if (command === 'player_queues/delete_item') {
+      const item = queue.next_item as typeof queue.current_item;
+      if (commitOnDelete) { commitOnDelete = false; queue.index_in_buffer = queue.current_index + 1; }
+      if (item && item.queue_item_id === args.item_id_or_index && queue.index_in_buffer <= queue.current_index) {
+        queue.items--; queue.next_item = null;
+      }
+    }
     else if (command === 'player_queues/autoplay') queue.autoplay_enabled = args.autoplay_enabled;
     else if (command === 'player_queues/clear') {
       if (queue.state !== 'idle' || args.skip_stop !== true) { res.statusCode = 400; res.end('Stop before clearing'); return; }
@@ -228,12 +239,18 @@ export async function startMusicAssistantFixture(port = 0) {
     }
     else if (command === 'player_queues/play_media') {
       const selected = args.media?.[0] === track.uri ? track : [...multiTracks, ...extraTracks].find(t => t.uri === args.media?.[0]) ?? uploads.get(args.media?.[0]);
-      if (!selected || args.option !== 'replace' || args.media.length !== 1) { res.statusCode = 400; res.end('Wrong recording or queue option'); return; }
-      queue.items = 1; queue.current_item = { queue_item_id: `fixture-item-${++itemNumber}`, media_item: { ...selected },
+      if (!selected || !['replace', 'add'].includes(args.option) || args.media.length !== 1) { res.statusCode = 400; res.end('Wrong recording or queue option'); return; }
+      const item = { queue_item_id: `fixture-item-${++itemNumber}`, media_item: { ...selected },
         streamdetails: { provider: selected.provider, item_id: selected.item_id } };
-      queue.state = 'playing'; queue.active = true; queue.ended = false; queue.next_item = null;
-      player.playback_state = 'playing'; player.active_source = queue.queue_id;
-      queue.elapsed_time = 0;
+      if (args.option === 'add') {
+        queue.items++; queue.next_item = item;
+      } else {
+        history.length = 0; queue.current_index = queue.index_in_buffer = 0;
+        queue.items = 1; queue.current_item = item;
+        queue.state = 'playing'; queue.active = true; queue.ended = false; queue.next_item = null;
+        player.playback_state = 'playing'; player.active_source = queue.queue_id;
+        queue.elapsed_time = 0;
+      }
       if (failAfterPlay) { failed = true; failAfterPlay = false; }
     } else if (command === 'player_queues/stop') { queue.state = 'idle'; queue.ended = false; player.playback_state = 'idle'; player.active_source = null; }
     else if (command === 'player_queues/pause') { queue.resume_pos = queue.elapsed_time; queue.state = 'paused'; player.playback_state = 'paused'; }
@@ -266,6 +283,15 @@ export async function startMusicAssistantFixture(port = 0) {
   server.on('connection', () => { connections++; });
   server.listen(port, '127.0.0.1'); await once(server, 'listening');
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, info, queue: primaryQueue, track, player: primaryPlayer, imageCalls,
+    bufferBeforeDelete() { commitOnDelete = true; },
+    transition() {
+      if (!primaryQueue.current_item || !primaryQueue.next_item) throw new Error('No staged song');
+      history.push(primaryQueue.current_item);
+      primaryQueue.current_item = primaryQueue.next_item as typeof primaryQueue.current_item;
+      primaryQueue.index_in_buffer = ++primaryQueue.current_index;
+      primaryQueue.next_item = null; primaryQueue.elapsed_time = 0; primaryQueue.elapsed_time_last_updated = Date.now() / 1000;
+      notify();
+    },
     enableTransfers() { transfers = true; info.server_version = '2.10.9'; return addTransferSpeaker('sonos:bedroom', 'Bedroom'); },
     removeTransferQueue(id: string) { queues.delete(id); },
     addTransferSpeaker, transferOutcome(value: typeof transferOutcome) { transferOutcome = value; },

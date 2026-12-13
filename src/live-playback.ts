@@ -1,5 +1,5 @@
 import { AppError, type StreamInfo, type Track, type VolumeState } from './model.js';
-import type { PlaybackAdapter } from './playback.js';
+import type { PlaybackAdapter, Upcoming } from './playback.js';
 import { type IntegrationManager, type PlaybackController } from './integrations.js';
 import type { ConnectionReport, MusicAssistantApi, QueueSnapshot } from './music-assistant.js';
 import type { SavedSelection } from './preparations.js';
@@ -15,8 +15,10 @@ type Selection = Awaited<ReturnType<IntegrationManager['resolve']>> & { release?
 type PlaybackIntegration = Pick<IntegrationManager, 'configured' | 'configurationRevision' | 'routeConfigured' | 'playbackAvailable' |
   'withPlayback' | 'attachPlayback' | 'refreshOutputSoon' | 'playbackChanged' | 'resolve' | 'resolveSaved' | 'resolveUpload'>;
 type QueueItem = Awaited<ReturnType<MusicAssistantApi['queueItems']>>[number];
-type PlaybackApi = Pick<MusicAssistantApi, 'playbackCapability' | 'queue' | 'queueItems' | 'configureSingle' | 'playSingle' | 'controlQueue' | 'volume' | 'setVolume' | 'pausedDestination' | 'subscribePlayback' | 'queueById' | 'transferTarget' | 'transferQueue' | 'seekQueue'>;
+type PlaybackApi = Pick<MusicAssistantApi, 'playbackCapability' | 'queue' | 'queueItems' | 'configureSingle' | 'playSingle' | 'controlQueue' | 'volume' | 'setVolume' | 'pausedDestination' | 'subscribePlayback' | 'queueById' | 'transferTarget' | 'transferQueue' | 'seekQueue' | 'appendTrack' | 'deleteTrack'>;
+type Staged = { itemId: string; entry: Upcoming; selection: Selection };
 type Ownership = Selection & { appId: string; api: PlaybackApi; destination: string; queueId: string; queueItemId: string | null; previousQueueItemId: string | null; status: 'playing' | 'paused'; seenPlaying: boolean;
+  index: number; next?: Staged; removedItemId?: string;
   idleSince?: number; position?: { elapsed: number; duration: number; at: number }; streamInfo?: StreamInfo };
 
 // MA schema 65 settles a naturally finished queue after a five-second idle debounce.
@@ -45,6 +47,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   private eventPollPending = false;
   private eventWaiters = new Set<() => void>();
   onComplete: (id: string) => void = () => {};
+  onTransition?: PlaybackAdapter['onTransition'];
   onInvalidated: (id: string, message: string) => void = () => {};
   onStatus: (id: string, status: 'playing' | 'paused') => void = () => {};
   onProgress: () => void = () => {};
@@ -61,8 +64,10 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   get volume(): VolumeState {
     return { ...(this.available && this.integrations.playbackAvailable ? this.volumeState : { available: false, level: null }), revision: this.integrations.configurationRevision, generation: this.volumeGeneration };
   }
+  idle(id: string) { return this.own?.appId === id && this.own.idleSince !== undefined; }
   progress(id: string) {
     const own = this.own; if (!own || own.appId !== id || !own.position || this.failed) return null;
+    if (own.idleSince !== undefined) return null;
     const { elapsed, duration, at } = own.position;
     return { elapsed: Math.min(duration || Infinity, elapsed + (own.status === 'playing' && !this.transferAttempt ? Math.max(0, Math.min(3, (Date.now() - at) / 1000)) : 0)), duration };
   }
@@ -87,7 +92,10 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       remaining(Infinity);
       this.commandGeneration++; this.commanding = true; clearTimeout(this.timer);
       try { return await work(api, destination, revision); }
-      finally { this.commanding = false; this.integrations.playbackChanged(); if (this.own && !this.failed) this.schedule(); }
+      finally {
+        this.commanding = false; this.integrations.playbackChanged();
+        if (this.own && !this.failed) this.schedule(this.eventPollPending ? 50 : undefined);
+      }
     }));
   }
   private watchEvents(api: PlaybackApi, destination: string) {
@@ -112,7 +120,10 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       if (!event.kind || event.kind.startsWith('player_')) this.volumeObservedAt = 0;
       this.eventGeneration++; for (const wake of this.eventWaiters) wake();
       if (this.failed && event.connected && event.kind !== 'queue_time_updated') this.integrations.refreshOutputSoon();
-      if (this.commanding || this.failed) return;
+      if (this.commanding || this.failed) {
+        if (this.commanding && this.own?.next) this.eventPollPending = true;
+        return;
+      }
       if (this.own) {
         if (this.polling) this.eventPollPending = true;
         else this.schedule(50); // Coalesce bursts; hints never become authoritative snapshots.
@@ -185,6 +196,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         const own = this.own;
         if (!own || own.appId !== playbackId) throw new AppError(409, 'The application no longer owns this playback.');
         const queue = await api.queue(destination);
+        this.rejectStaleControl(queue, own);
         if ((!this.activelyOwned(queue, own) && !await this.isParkedPause(queue, own)) || !this.safeQueue(queue) || queue.ended) {
           this.invalidate('external-playback');
           throw new AppError(409, 'The application no longer owns this playback.');
@@ -255,10 +267,22 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
   private activelyOwned(q: QueueSnapshot, own: Ownership): boolean {
     return this.isOwned(q, own) && !(own.status === 'paused' && q.state === 'idle');
   }
-  /** The queue holds exactly this one item, of the expected recording and stream source. */
-  private singleItem(items: QueueItem[], queueItemId: string | null, selection: Selection): boolean {
-    const item = items[0];
-    return items.length === 1 && item!.queue_item_id === queueItemId && this.sameRecording(item!.media_item, selection) && this.sameStream(item!, selection);
+  private matchesItem(item: QueueItem | undefined, id: string | null, selection: Selection): boolean {
+    return !!item && item.queue_item_id === id && this.sameRecording(item.media_item, selection) && this.sameStream(item, selection);
+  }
+  /** MA retains played items. Verify the window starting at our current index. */
+  private matchesWindow(items: QueueItem[], own: Ownership): boolean {
+    return this.matchesItem(items[0], own.queueItemId, own) && (own.next
+      ? items.length === 2 && this.matchesItem(items[1], own.next.itemId, own.next.selection) : items.length === 1);
+  }
+  private rejectStaleControl(q: QueueSnapshot, own: Ownership) {
+    if (own.next && q.queue_id === own.queueId && q.current_item?.queue_item_id === own.next.itemId) {
+      // The command belongs to the previous song. Let the monitor verify the
+      // transition instead of detaching or controlling the next person's audio.
+      this.eventPollPending = true;
+      if (!this.commanding) this.schedule(50);
+      throw new AppError(409, 'The song changed. Review playback before trying again.');
+    }
   }
   /** Reads until `confirmed` returns a value. Event hints only shorten the wait; writes are never repeated. */
   private readBack<T>(confirmed: () => Promise<T | undefined>, failure: string): Promise<T> {
@@ -296,8 +320,61 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     return Boolean(((media.item_id === own.itemId && media.provider === own.provider && (!media.uri || media.uri === own.uri)) ||
       media.provider_mappings.some(p => p.item_id === own.itemId && (p.provider_domain === own.provider || p.provider_instance === own.provider))));
   }
-  private safeQueue(q: QueueSnapshot): boolean {
-    return q.items === 1 && q.next_item === null && q.repeat_mode === 'off' && !q.autoplay_enabled && !q.shuffle_enabled;
+  private safeQueue(q: QueueSnapshot, own = this.own): boolean {
+    if (!own || q.repeat_mode !== 'off' || q.autoplay_enabled || q.shuffle_enabled || q.is_dynamic ||
+        (q.current_index ?? 0) !== own.index || q.items !== own.index + (own.next ? 2 : 1)) return false;
+    // next_item is a derived field; it can lag the verified items list after an edit.
+    if (q.next_item === null) return true;
+    if (!q.next_item || typeof q.next_item !== 'object' || !('queue_item_id' in q.next_item)) return false;
+    const id = q.next_item.queue_item_id;
+    return typeof id === 'string' && (id === own.next?.itemId || id === own.removedItemId);
+  }
+  /** Stage only catalogue entries. Upload URLs stay private until their turn and
+   * use the normal, lease-backed automatic start on confirmed queue completion. */
+  async stageNext(id: string, entry: Upcoming | undefined, current: () => boolean) {
+    const own = this.own;
+    if (!own || own.appId !== id || !this.onTransition || !own.api.appendTrack || !own.api.deleteTrack ||
+        !own.seenPlaying || !own.track.duration || own.uploaded) return;
+    const valid = () => current() && this.own === own && !this.failed && !this.closed && !this.draining && own.idleSince === undefined;
+    if (!valid()) return;
+    if (own.next) {
+      if (own.next.entry.entryId === entry?.entryId && own.next.entry.ownerId === entry.ownerId &&
+          own.next.entry.participantId === entry.participantId) return;
+      // Never use replace_next: it can insert a third song *after* a committed one.
+      await this.command('unstage', async api => {
+        if (!valid() || !own.next || !api.deleteTrack) return;
+        const q = await api.queue(own.destination);
+        if (!valid() || !this.isOwned(q, own) || !this.safeQueue(q) || q.ended ||
+            q.state === 'idle' || (q.index_in_buffer ?? own.index) > own.index) return;
+        const previous = own.next;
+        try { await api.deleteTrack(own.queueId, previous.itemId); }
+        catch (error) { if (!retryableRead(error)) throw error; }
+        const items = await playbackRead(() => api.queueItems(own.queueId, own.index));
+        if (items.length === 1 && this.matchesItem(items[0], own.queueItemId, own)) {
+          own.removedItemId = previous.itemId; own.next = undefined;
+        }
+      });
+    }
+    if (!valid() || own.next || entry?.selection.source !== 'music-assistant') return;
+    // Lookup outside the command lane so a slow provider never holds up Stop.
+    const selection = await this.integrations.resolveSaved(entry.selection, entry.context, `prepared:${entry.entryId}`);
+    if (!valid()) return;
+    await this.command('stage', async (api, destination, revision) => {
+      if (!valid() || own.next || !api.appendTrack || revision !== selection.revision || destination !== own.destination) return;
+      const q = await api.queue(destination);
+      if (!valid() || !this.activelyOwned(q, own) || !this.safeQueue(q) || q.ended || q.state === 'idle' ||
+          q.current_index !== own.index || q.index_in_buffer === undefined || q.crossfade_enabled) return;
+      try { await api.appendTrack(own.queueId, selection.uri); }
+      catch (error) { if (!retryableRead(error)) throw error; }
+      // Even if the desired entry changed during the request, first account for the
+      // actual write. The coordinator will reconcile the newest head afterwards.
+      const items = await playbackRead(() => api.queueItems(own.queueId, own.index));
+      const added = items[1];
+      if (added && added.queue_item_id && added.queue_item_id !== own.queueItemId &&
+          this.matchesItem(items[0], own.queueItemId, own) && this.sameRecording(added.media_item, selection) && this.sameStream(added, selection)) {
+        own.next = { itemId: added.queue_item_id, selection, entry };
+      }
+    });
   }
   /** Command acceptance is not a transport acknowledgement. Read back, never retry the write. */
   private async confirmTransport(own: Ownership, action: 'pause' | 'resume' | 'stop') {
@@ -354,12 +431,13 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       let initial: QueueSnapshot;
       try {
         initial = await stage('preflight', () => api.playbackCapability(destination));
+        if (this.own) this.rejectStaleControl(initial, this.own);
         if (this.closed) throw new AppError(503, 'Playback is shutting down.');
       }
       catch (error) { pending.release?.(); throw error; }
       clearTimeout(this.timer);
       this.own?.release?.();
-      this.own = { ...pending, api, destination, queueId: initial.queue_id, queueItemId: null,
+      this.own = { ...pending, api, destination, queueId: initial.queue_id, queueItemId: null, index: 0,
         previousQueueItemId: initial.current_item?.queue_item_id ?? null, appId, status: 'playing', seenPlaying: false };
       let playDispatched = false;
       try {
@@ -374,7 +452,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
           if (this.closed || !this.own) throw new Error();
           if (!this.isOwned(q, this.own) || !this.safeQueue(q) || q.state !== 'playing' || q.ended) return undefined;
           const items = await playbackRead(() => api.queueItems(q.queue_id));
-          if (this.closed || !this.own || !this.singleItem(items, q.current_item!.queue_item_id, pending)) return undefined;
+          if (this.closed || !this.own || items.length !== 1 || !this.matchesItem(items[0], q.current_item!.queue_item_id, pending)) return undefined;
           this.own.queueItemId = q.current_item!.queue_item_id; this.own.seenPlaying = true; this.observe(this.own, q); return true;
         }, 'Playback was not confirmed.'));
         this.issue = ''; this.problem = undefined; this.schedule();
@@ -395,6 +473,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       // Failed read-only preflight has not changed the speaker. Keep the confirmed
       // ownership/turn intact; the background monitor independently checks connectivity.
       const q = await playbackRead(() => own.api.queue(own.destination), () => !this.closed && this.own === own);
+      this.rejectStaleControl(q, own);
       const parked = await playbackRead(() => this.isParkedPause(q, own), () => !this.closed && this.own === own);
       let dispatched = false;
       try {
@@ -403,8 +482,8 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         if (!this.activelyOwned(q, own) && !parked) { this.invalidate('external-playback'); throw new AppError(409, this.issue); }
         if (action !== 'stop' && (!this.safeQueue(q) || q.ended || (!q.active && !parked))) throw new Error();
         if (action === 'resume' && parked) {
-          const items = await playbackRead(() => own.api.queueItems(own.queueId));
-          if (this.closed || !this.singleItem(items, own.queueItemId, own)) throw new Error();
+          const items = await playbackRead(() => own.api.queueItems(own.queueId, own.index));
+          if (this.closed || !this.matchesWindow(items, own)) throw new Error();
           dispatched = true; this.observe(own, await this.dispatchControl(own, 'resume'));
         } else {
           if (q.active && (action !== 'stop' || q.state !== 'idle') && !(action === 'pause' && parked)) {
@@ -435,6 +514,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       const api = own.api;
       if (!api.seekQueue) throw new AppError(422, 'This music connection cannot move within a song.');
       const q = await playbackRead(() => api.queue(own.destination), () => !this.closed && this.own === own);
+      this.rejectStaleControl(q, own);
       if (!this.activelyOwned(q, own)) { this.invalidate('external-playback'); throw new AppError(409, this.issue); }
       // MA's seek also starts a paused queue, so a paused song is never moved.
       if (own.status !== 'playing' || q.state !== 'playing' || !q.active || q.ended || !this.safeQueue(q)) {
@@ -482,13 +562,14 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     if (!targetQueue.available || targetQueue.state === 'unknown' || destination === own.queueId) throw new AppError(409, 'Choose a different, available playback queue.');
     if (targetQueue.current_item?.queue_item_id === own.queueItemId) throw new AppError(409, 'The new speaker already holds this song. Review its playback in Music Assistant.');
     const source = await playbackRead(() => api.playbackCapability(own.destination));
+    this.rejectStaleControl(source, own);
     if (source.state === 'playing' && own.allowedSources && !source.current_item?.streamdetails) {
       this.invalidate('state-unconfirmed'); throw new AppError(409, this.issue);
     }
     const parked = await this.isParkedPause(source, own);
     if (!this.activelyOwned(source, own) && !parked) { this.invalidate('external-playback'); throw new AppError(409, this.issue); }
     if (!this.safeQueue(source) || source.ended || source.state !== own.status && !parked) throw new AppError(409, 'Playback changed. Review the current song before moving it.');
-    if (!this.singleItem(await playbackRead(() => api.queueItems(own.queueId)), own.queueItemId, own)) {
+    if (!this.matchesWindow(await playbackRead(() => api.queueItems(own.queueId, own.index)), own)) {
       this.invalidate('external-playback'); throw new AppError(409, this.issue);
     }
     // A paused transfer must not leave unrelated target audio playing beneath the parked queue.
@@ -513,8 +594,8 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         if (!this.sameQueueItem(q, target) || !this.safeQueue(q) || q.ended) return undefined;
         if (own.status === 'playing' ? !q.active || q.state !== 'playing' : !await this.isParkedPause(q, target)) return undefined;
         if (q.elapsed_time === undefined || q.elapsed_time < Math.max(0, position - 2) || q.elapsed_time > position + (Date.now() - started) / 1000 + 5) return undefined;
-        const items = await playbackRead(() => api.queueItems(target.queueId));
-        if (!this.singleItem(items, target.queueItemId, target)) return undefined;
+        const items = await playbackRead(() => api.queueItems(target.queueId, target.index));
+        if (!this.matchesWindow(items, target)) return undefined;
         const old = await playbackRead(() => api.queueById!(own.queueId));
         if (old.state !== 'idle' || old.items !== 0 || old.current_item !== null) return undefined;
         return q;
@@ -536,6 +617,32 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
     if (this.closed || this.draining) return;
     this.timer = setTimeout(() => { background(() => { void this.poll(); }); }, ms); this.timer.unref();
   }
+  /** An expected item ID is necessary but not sufficient: a remote skip can
+   * select it too. Reject discontinuities, stream errors and early jumps. */
+  private async adoptNext(own: Ownership, next: Staged, appId: string, current: () => boolean) {
+    return this.integrations.withPlayback(async () => {
+      if (!current() || own.next !== next) return;
+      const items = await playbackRead(() => own.api.queueItems(own.queueId, own.index), current);
+      const q = await playbackRead(() => own.api.queue(own.destination), current);
+      if (!current()) return;
+      const successor: Ownership = { ...next.selection, api: own.api, destination: own.destination, queueId: own.queueId,
+        queueItemId: next.itemId, previousQueueItemId: own.queueItemId, index: own.index + 1, appId, status: 'playing', seenPlaying: true };
+      const position = own.position;
+      const since = position && Math.max(0, (Date.now() - position.at) / 1000);
+      // A flow stream has no per-track ended flag. Allow the catalogue's small
+      // duration rounding error, but never infer a transition from a clock alone.
+      const nearEnd = position && since !== undefined && since <= 10 && q.elapsed_time !== undefined &&
+        q.elapsed_time <= since + 3 && position.elapsed + since >= position.duration - Math.min(3, position.duration * .05);
+      if (!nearEnd || own.idleSince !== undefined || own.status !== 'playing' || q.state !== 'playing' || q.ended ||
+          !this.isOwned(q, successor) || !this.safeQueue(q, successor) || !this.matchesWindow(items, own) ||
+          items.some(item => item.streamdetails?.stream_error) || q.current_item?.streamdetails?.stream_error) {
+        this.invalidate('external-playback'); return;
+      }
+      this.observe(successor, q);
+      this.own = successor; this.commandGeneration++;
+      return successor.track;
+    });
+  }
   private async poll(): Promise<void> {
     if (this.polling || this.closed) return;
     this.polling = true;
@@ -555,6 +662,12 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         await this.integrations.withPlayback(async () => { if (current()) this.invalidate(playbackFailure(error, 'connection-lost')); });
         return;
       }
+      const next = own.next;
+      if (current() && next && this.onTransition && q.queue_id === own.queueId && q.current_item?.queue_item_id === next.itemId) {
+        // Take the engine audio lane before the integration lane, like a manual Play.
+        await this.onTransition(own.appId, next.entry, id => this.adoptNext(own, next, id, current));
+        return;
+      }
       await this.integrations.withPlayback(async () => {
         if (!current()) return;
         if (q.state === 'playing' && own.allowedSources && !q.current_item?.streamdetails) {
@@ -568,7 +681,7 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
         if (q.state === 'idle' && !q.ended && own.status === 'playing' && own.seenPlaying && this.sameQueueItem(q, own) && this.safeQueue(q)) {
           // Idle is published before MA's delayed ended flag, sometimes after releasing the
           // active source. Keep observing this exact item; time alone never advances a turn.
-          own.idleSince ??= Date.now();
+          if (own.idleSince === undefined) { own.idleSince = Date.now(); this.onProgress(); }
           if (Date.now() - own.idleSince < completionConfirmationMs) return;
           this.invalidate('external-stop'); return;
         }

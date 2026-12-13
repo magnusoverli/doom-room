@@ -497,6 +497,11 @@ for (const active of [true, false]) test(`natural completion advances after MA's
   Object.assign(f.remote.queue, { state: 'idle', active, ended: false });
   await poll(); t.mock.timers.tick(5000); await poll();
   assert.equal(f.host().turnId, turn); assert.equal(f.adapter.ownsPlayback, true);
+  assert.equal(f.host().playbackStatus, 'idle');
+  assert.equal(f.host().hostPlayback?.status, 'stopped');
+  assert.equal(f.participant(f.alex).ownPlayback?.status, 'stopped');
+  assert.equal(f.display().progress, undefined);
+  assert.equal(f.display().playbackStatus, 'idle');
   assert.equal(writes(f).length, before, 'Waiting for completion must not send audio commands.');
   f.remote.finish(); await poll();
   await eventually(() => f.host().current?.nickname === 'Sam');

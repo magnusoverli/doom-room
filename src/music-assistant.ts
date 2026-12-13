@@ -70,12 +70,16 @@ const artistSearchLimit = 30;
 const listingLifetime = 5 * 60_000;
 const queueItemSchema = z.object({ queue_item_id: z.string(), media_item: z.union([searchTrackSchema,
   z.object({ media_type: z.enum(['radio', 'podcast_episode', 'audiobook', 'audio_source', 'sound_effect']) }).transform(() => null)]).nullable().optional(),
-  streamdetails: z.object({ provider: z.string(), item_id: z.string(), audio_format: reportedStreamInfoSchema }).nullish() });
+  streamdetails: z.object({ provider: z.string(), item_id: z.string(), audio_format: reportedStreamInfoSchema,
+    stream_error: z.boolean().nullish() }).nullish() });
 export const queueSchema = z.object({
   queue_id: z.string(), available: z.boolean(), items: z.number().int(), active: z.boolean(),
   state: z.enum(['playing', 'paused', 'idle', 'unknown']), ended: z.boolean(),
   repeat_mode: z.string(), autoplay_enabled: z.boolean(), shuffle_enabled: z.boolean(),
   is_dynamic: z.boolean().optional(),
+  current_index: z.number().int().nonnegative().nullish(),
+  index_in_buffer: z.number().int().nonnegative().nullish(),
+  crossfade_enabled: z.boolean().optional(),
   current_item: queueItemSchema.nullable(),
   next_item: z.unknown().nullable(),
   elapsed_time: z.number().finite().nonnegative().optional(), elapsed_time_last_updated: z.number().finite().optional(),
@@ -84,7 +88,7 @@ export const queueSchema = z.object({
 export type QueueSnapshot = z.infer<typeof queueSchema>;
 type Command = 'players/all' | 'providers' | 'player_queues/get_active_queue' | 'music/search' | 'music/artists/artist_albums'
   | 'music/albums/album_tracks' | 'music/item_by_uri' | 'player_queues/items' | 'player_queues/autoplay'
-  | 'player_queues/repeat' | 'player_queues/shuffle' | 'player_queues/play_media' | 'player_queues/stop'
+  | 'player_queues/repeat' | 'player_queues/shuffle' | 'player_queues/play_media' | 'player_queues/stop' | 'player_queues/delete_item'
   | 'player_queues/pause' | 'player_queues/resume' | 'player_queues/seek' | 'player_queues/clear' | 'player_queues/get' | 'player_queues/transfer' | 'players/get' | 'players/cmd/volume_set' | 'players/cmd/group_volume';
 const volumePlayerSchema = z.object({ player_id: z.string(), available: z.boolean(), type: z.string().default('player'),
   supported_features: z.array(z.string()).default([]), volume_control: z.string().default('none'),
@@ -667,9 +671,9 @@ export class MusicAssistantClient implements MusicAssistantReader {
     if (sourceQueueId === targetQueueId) throw new AppError(409, 'Choose a different playback queue.');
     await this.read('/api', 'player_queues/transfer', { source_queue_id: sourceQueueId, target_queue_id: targetQueueId, auto_play: autoPlay });
   }
-  async queueItems(queueId: string): Promise<z.infer<typeof queueItemSchema>[]> {
+  async queueItems(queueId: string, offset = 0): Promise<z.infer<typeof queueItemSchema>[]> {
     const result = z.array(queueItemSchema).max(2)
-      .safeParse(await this.read('/api', 'player_queues/items', { queue_id: queueId, limit: 2, offset: 0 }));
+      .safeParse(await this.read('/api', 'player_queues/items', { queue_id: queueId, limit: 2, offset }));
     if (!result.success) throw new UpstreamError('unsupported-response', 502, 'The destination queue could not be verified.'); return result.data;
   }
   async configureSingle(queue: QueueSnapshot): Promise<boolean> {
@@ -690,6 +694,12 @@ export class MusicAssistantClient implements MusicAssistantReader {
   }
   async playSingle(queueId: string, uri: string): Promise<void> {
     await this.read('/api', 'player_queues/play_media', { queue_id: queueId, media: [uri], option: 'replace', radio_mode: false, shuffle: false });
+  }
+  async appendTrack(queueId: string, uri: string): Promise<void> {
+    await this.read('/api', 'player_queues/play_media', { queue_id: queueId, media: [uri], option: 'add', radio_mode: false, shuffle: false });
+  }
+  async deleteTrack(queueId: string, itemId: string): Promise<void> {
+    await this.read('/api', 'player_queues/delete_item', { queue_id: queueId, item_id_or_index: itemId });
   }
   async controlQueue(queueId: string, action: 'pause' | 'resume' | 'stop'): Promise<void> {
     await this.read('/api', `player_queues/${action}`, { queue_id: queueId });
@@ -738,7 +748,7 @@ const apiMethods = ['inspect', 'activeQueue', 'search', 'artwork', 'artists', 'a
 
 /** Structural port: integrations depend on capabilities, not one concrete client's prototype. */
 export type MusicAssistantApi = Pick<MusicAssistantClient, typeof apiMethods[number]> &
-  Partial<Pick<MusicAssistantClient, 'queueById' | 'transferTarget' | 'transferQueue' | 'seekQueue'>>;
+  Partial<Pick<MusicAssistantClient, 'queueById' | 'transferTarget' | 'transferQueue' | 'seekQueue' | 'appendTrack' | 'deleteTrack'>>;
 export function isMusicAssistantApi(reader: MusicAssistantReader): reader is MusicAssistantApi {
   return apiMethods.every(method => typeof Reflect.get(reader, method) === 'function');
 }

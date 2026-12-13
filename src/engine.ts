@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { AppError, AUTO_REVEAL_FRACTION, roomSchema, type Role, type Room, type State, type View, type CatalogueProvider, type CatalogueBrowse, type PlaybackProgress, type PlaybackSettings, type Track, type ListeningOrderView, type UserProfile, type AutoplayTarget, type AutoplayMode, type AutoplaySettings, type RoomLogoView } from './model.js';
 import type { Store } from './store.js';
-import type { PlaybackAdapter } from './playback.js';
+import type { PlaybackAdapter, Upcoming } from './playback.js';
 import type { SavedSelection } from './preparations.js';
 import { SerialQueue } from './serial.js';
 import { background, operation, playbackResolution, remaining, stage } from './operation.js';
@@ -26,6 +26,7 @@ export class Engine extends EventEmitter {
   private initialized = false;
   private stopping = false;
   private concealPlayback = false;
+  private idlePlaybackId?: string;
   private controlEpoch = 0;
   private invalidationEpoch = 0;
   private startingPlayback?: { id: string; previousId: string | null; turnId: string };
@@ -72,8 +73,20 @@ export class Engine extends EventEmitter {
   constructor(private store: Store, readonly adapter: PlaybackAdapter, private guestUrl: string, private catalogue?: CatalogueProvider) {
     super();
     this.setMaxListeners(0); // Multiple phones/displays subscribe; HTTP caps the actual stream count.
-    adapter.onComplete = id => { void this.complete(id).catch(() => { this.emit('change'); }); };
-    adapter.onProgress = () => { this.emit('change', 'playback'); this.scheduleAutoReveal(); };
+    adapter.onComplete = id => {
+      // The adapter releases ownership before the turn commit. Do not flash
+      // "playing" again if an output update arrives in between.
+      if (this.state.room?.playback?.id === id && this.state.room.playback.status === 'playing') this.idlePlaybackId = id;
+      void this.complete(id).catch(() => { this.emit('change'); });
+    };
+    adapter.onProgress = () => {
+      const id = this.state.room?.playback?.id;
+      const idle = id && adapter.idle?.(id) ? id : undefined;
+      const changed = this.idlePlaybackId !== idle;
+      this.idlePlaybackId = idle;
+      // Listening-order streams omit telemetry but need transport changes.
+      this.emit('change', changed ? 'room' : 'playback'); this.scheduleAutoReveal();
+    };
     adapter.onInvalidated = id => {
       if (id !== this.startingPlayback?.id && id !== this.state.room?.playback?.id) return;
       this.invalidationEpoch++;
@@ -183,9 +196,56 @@ export class Engine extends EventEmitter {
   }
   private startAutoplay(target: AutoplayTarget) {
     const next = this.autoplayNext; if (!next || !this.live) return;
+    this.runAutoplay(() => next(target));
+  }
+  runAutoplay(work: () => Promise<unknown>) {
     // Outside any request or monitoring deadline: it gets its own operation budget.
-    const run = background(() => next(target)).catch(() => {});
+    const run = background(work).catch(() => {});
     this.autoplayRuns.add(run); void run.finally(() => this.autoplayRuns.delete(run));
+  }
+  /** The future seat is private server state. Never project its selection into a view. */
+  rollingPlan() {
+    const room = this.state.room;
+    if (!this.live || !this.playbackAvailable || this.concealPlayback || !room?.playback ||
+        room.playback.status === 'stopped' || this.idlePlaybackId === room.playback.id) return;
+    const mode = room.autoplay?.mode ?? 'off';
+    const participantId = mode === 'off' ? null : mode === 'same-participant' ? room.currentId : this.nextId(room);
+    const userId = participantId && room.participants.find(p => p.id === participantId)?.userId;
+    return { id: room.playback.id, revision: room.autoplay?.revision, status: room.playback.status,
+      target: participantId && userId ? { participantId, userId, context: `${room.id}:${participantId}` } : undefined };
+  }
+  /** Serialize a verified MA handoff with Play/Stop/Skip. No second Play, intermediate idle
+   * turn, or stop of the successor. Its seat follows the committed song, not a later preference. */
+  async transition(previous: string, next: Upcoming, adopt: (id: string) => Promise<Track | undefined>,
+    available: () => boolean, record: (id: string) => Promise<void>) {
+    await this.audio(async () => {
+      const eligible = (room: Room) => this.live && this.ready && room.playback?.id === previous && room.playback.status === 'playing';
+      if (!eligible(this.room())) return;
+      const id = randomUUID();
+      const track = await adopt(id);
+      if (!track) return;
+      const epoch = this.invalidationEpoch;
+      const present = (room: Room) => available() && room.participants.some(p => p.id === next.participantId && p.userId === next.userId);
+      try {
+        if (!present(this.room())) throw new AppError(409, 'The playlist owner changed.');
+        await record(id);
+        await this.transaction(async state => {
+          const room = this.room(state);
+          if (!eligible(room) || epoch !== this.invalidationEpoch || !present(room)) {
+            throw new AppError(409, 'The next participant is no longer available.');
+          }
+          room.currentId = next.participantId; room.turnId = randomUUID();
+          room.playback = { id, turnId: room.turnId, track, status: 'playing', revealed: room.secretPlayback?.enabled === false };
+        }, true);
+      } catch {
+        // The new audio was confirmed, but cannot be assigned to this room.
+        if (this.storageHealthy) await this.adapter.control('stop').catch(() => {});
+        await this.commitInBackground(room => {
+          if (room.playback?.id !== previous) return false;
+          room.playback = null;
+        }, { stopOnFailure: false });
+      }
+    });
   }
   private autoRevealEligible(id?: string) {
     const room = this.state.room; const playback = room?.playback;
@@ -295,7 +355,11 @@ export class Engine extends EventEmitter {
   private roomLogo?: () => RoomLogoView | null;
   setRoomLogo(provider: NonNullable<Engine['roomLogo']>) { this.roomLogo = provider; }
   view(role: Role): View {
-    const room = this.room();
+    // MA reports idle before confirming completion. Keep the playback ID for stale
+    // command checks, but never animate the old song or show its reset position.
+    const stored = this.room();
+    const idle = stored.playback && this.idlePlaybackId === stored.playback.id;
+    const room: Room = idle ? { ...stored, playback: { ...stored.playback!, status: 'stopped' } } : stored;
     if (role.kind === 'participant') this.participant(role.credential, room);
     const person = this.people(room);
     const base: View = { epoch: this.epoch, connected: this.ready, roomId: room.id, logo: this.roomLogo?.() ?? null,
@@ -317,7 +381,7 @@ export class Engine extends EventEmitter {
         guestAccess, joinUrl, displayUrl: online ? online.displayUrl : joinUrl ? `${guestUrl}/display` : undefined };
     }
     if (role.kind === 'display') {
-      const revealed = Boolean(room.playback?.revealed && !this.concealPlayback && this.ready);
+      const revealed = Boolean(!idle && room.playback?.revealed && !this.concealPlayback && this.ready);
       const track = room.playback ? structuredClone(room.playback.track) : undefined;
       if (track && room.playback) {
         delete track.artworkIdentity; delete track.artistArtworkIdentity;
@@ -337,10 +401,12 @@ export class Engine extends EventEmitter {
       ...(myTurn ? { ownPlayback: structuredClone(room.playback), progress: this.progress(room, true), volume: this.adapter.volume } : {}) };
   }
   private playbackStatus(room: Room): NonNullable<View['playbackStatus']> {
-    return !this.playbackAvailable || this.concealPlayback && Boolean(room.playback) ? 'unavailable' : room.playback?.status === 'playing' ? 'playing' : room.playback?.status === 'paused' ? 'paused' : 'idle';
+    if (!this.playbackAvailable || this.concealPlayback && room.playback) return 'unavailable';
+    if (room.playback && this.idlePlaybackId === room.playback.id) return 'idle';
+    return room.playback?.status === 'playing' ? 'playing' : room.playback?.status === 'paused' ? 'paused' : 'idle';
   }
   private progress(room: Room, times: boolean): PlaybackProgress | undefined {
-    const playback = room.playback; if (!playback || !this.ready || this.concealPlayback) return;
+    const playback = room.playback; if (!playback || !this.ready || this.concealPlayback || this.idlePlaybackId === playback.id) return;
     const sample = this.adapter.progress?.(playback.id); const duration = sample?.duration || playback.track.duration;
     const fraction = sample && duration > 0 ? Math.round(Math.max(0, Math.min(1, sample.elapsed / duration)) * 1000) / 1000 : null;
     return { id: playback.id, status: playback.status, fraction,

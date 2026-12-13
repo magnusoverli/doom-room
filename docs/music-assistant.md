@@ -60,7 +60,9 @@ Connection settings are guarded during playback. If the connection itself fails 
 
 An explicit Play replaces the selected destination’s queue with one recording and disables autoplay, repeat, and shuffle. It can interrupt other audio. A dynamic queue is stopped and cleared before changing its locked policies. The app verifies the resulting queue/item, playback state and reported stream provider/item before reporting success. Missing stream identity prevents confirmation; an unexpected stream source invalidates ownership rather than triggering another Play.
 
-Natural turn advancement requires an authoritative completion flag for the exact app-owned item, previously observed playing. Elapsed-time estimates, an idle queue alone, pauses, and failed commands cannot advance the turn.
+With automatic play, Doom Room can append one upcoming catalogue song. Music Assistant clients with queue access can see that song and earlier played items. The turn changes when Music Assistant reports the verified successor playing at the expected track boundary. Music Assistant does not report a separate end reason between tracks, so an external skip very near the end can look like a natural transition.
+
+With no staged successor, idle stops the playback display immediately. The turn waits for Music Assistant’s completion flag for the exact owned item. This also applies to uploaded files, unknown current durations and crossfading queues, which use the usual separate automatic start. Elapsed time alone never advances a turn.
 
 When playback is uncertain, Doom Room conceals public song details and automatically checks Music Assistant. It restores controls for a verified catalogue song or releases obsolete ownership. Reconnection never repeats a playback command or advances the turn.
 
@@ -72,7 +74,7 @@ Restart drops playback ownership and reveal. It never reclaims or resumes a Musi
 
 The host can [change speakers during an active song](using-the-app.md#change-speakers-during-a-song) using MA's `player_queues/transfer`. Handoff requires a stable MA **2.10.8 or later** release and the supported playback schema; ordinary playback compatibility is unchanged. Earlier schema-65 releases can resume a transfer using the target's old playback position. The fixed behavior was source-verified in [2.10.8/2.10.9](https://github.com/music-assistant/server/blob/2.10.9/music_assistant/controllers/player_queues/controller.py#L1099-L1218) and [upstream tests](https://github.com/music-assistant/server/blob/2.10.9/tests/controllers/player_queues/test_transfer_queue.py).
 
-MA stops and clears the source queue before starting the destination, so transfer is not gapless or atomic. The app verifies the preserved queue-item ID, recording, reported stream source, single-track policies and position, plus the cleared source. It never retries a transfer after a lost acknowledgement or uses a new Play as a fallback. Group members are addressed through their own queue rather than their group's active queue; MA may release grouping. Paused transfer uses `auto_play:false` and requires an idle, ungrouped target.
+MA stops and clears the source queue before starting the destination, so transfer is not gapless or atomic. The app verifies the preserved queue-item ID, recording, reported stream source, any staged successor, queue policies and position, plus the cleared source. It never retries a transfer after a lost acknowledgement or uses a new Play as a fallback. Group members are addressed through their own queue rather than their group's active queue; MA may release grouping. Paused transfer uses `auto_play:false` and requires an idle, ungrouped target.
 
 Synthetic tests cover routing, position, pause/resume, upload leases, stale commands, partial outcomes and recovery. Actual audible interruption, position accuracy and group behavior still need installed-system acceptance with the affected speaker integrations.
 

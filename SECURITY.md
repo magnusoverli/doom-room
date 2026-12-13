@@ -25,6 +25,7 @@ Browsers register automatically as Sendspin players over direct LAN access and o
 - PINs are a casual privacy barrier on the trusted LAN, stored as salted scrypt verifiers. Five incorrect attempts trigger an initial one-minute cooldown. Host PIN reset revokes remembered sessions without deleting data, and inherits the unauthenticated host-control model above.
 - Public display responses omit concealed titles, artists, and readable artwork until reveal. Displays may prefetch an AES-GCM encrypted image bundle; its per-preparation key is supplied only in the revealed state. Plain-image routes remain reveal-gated. Other Music Assistant, Home Assistant, and speaker interfaces can independently expose playing metadata.
 - Uploaded audio uses protected playback-specific URLs; treat those URLs as secrets.
+- With automatic play enabled, clients with independent Music Assistant queue access may see one upcoming catalogue selection and retained playback history. Doom Room does not send the participant’s remaining playlist or identity with that selection.
 - Backups contain tokens, user/PIN records, private lists, uploaded files, invitation signing state, and the Tailscale device identity when enabled. Protect backups and their encryption keys. Do not run cloned Tailscale identities concurrently; replace invitations after restoring old backups to preserve intended revocations.
 - PINs, cookies, tokens, protected URLs, private lists, and backup archives must not be included in public issues or logs.
 

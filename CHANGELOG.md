@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2.1.15] — 2026-12-13
+
+- Reduce gaps in both automatic playback modes by letting Music Assistant prepare one upcoming catalogue song. Doom Room updates the turn, current song and reveal status together when the next song starts.
+- Show idle as soon as Music Assistant reports playback has stopped, without restarting the progress bar. **Pass turn and wait** still waits for confirmed completion before advancing the turn.
+- Playlist, listening order and playback mode changes apply to the next song until Music Assistant buffers it. A buffered song can still play once after switching to **Pass turn and wait**. Use **Stop song** to stop immediately.
+- Playlists stay private in Doom Room. People with direct access to the Music Assistant queue can see the upcoming song and previously played tracks.
+
+No data migration or manual setup is required.
+
 ## [2.1.14] — 2026-12-13
 
 - Find older albums missing from an artist’s catalogue by combining the artist listing with verified album search results. Regular remasters stay in **Albums**, while deluxe editions and box sets appear under **Special editions**.
