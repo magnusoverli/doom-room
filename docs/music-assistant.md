@@ -26,6 +26,8 @@ Saved choices retain recording evidence and up to eight alternative source refer
 
 Album browsing combines compatible provider products even when their barcodes or MusicBrainz release IDs differ. Known differences in edition, year, artist, clean/explicit status or MusicBrainz release group remain separate. All provider references are retained for browsing; this display grouping does not establish recording equivalence for playback.
 
+Some services omit recording IDs from album listings. For otherwise matching songs at the same disc and track position, Doom Room checks individual track details for missing ISRC or MusicBrainz recording IDs. A confirmed match appears once and retains both sources. Checks share a three-second budget, run two at a time and use at most 32 lookups per album visit. Verified details are cached for up to 24 hours. Unconfirmed tracks remain separately selectable. Saving and playback still check the selected recording directly.
+
 ## Artwork performance
 
 Results, saved playlists/history and the small participant player use the same 160-pixel JPEG size. The app caches up to 512 Music Assistant artwork variants for an hour, bounded to 20 MiB, and combines simultaneous requests for the same image. It fetches at most four images from Music Assistant at a time; the rest wait in line rather than failing. This matters over online invitations, where browsers use HTTP/2 and request a whole page of thumbnails at once. A thumbnail still waiting is dropped when the browser stops asking for it, for example after leaving the page.

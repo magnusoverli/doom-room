@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AppError, type CatalogueTrack, type CatalogueArtist, type CatalogueAlbum, type CataloguePage, type Track, type VolumeState } from './model.js';
-import { browseCatalogueItems, groupCatalogueItems, sameCatalogueItem, type IdentityMedia } from './catalogue-grouping.js';
+import { albumTrackCandidates, browseCatalogueItems, groupCatalogueItems, recordingIds, sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from './catalogue-grouping.js';
 import { matchesReference, recordingEvidenceSchema, sameRecordingEvidence, type RecordingDescriptor, type RecordingReference } from './recording-identity.js';
 import type { SavedSelection } from './preparations.js';
 import { MusicAssistantTransport, listingCommands, type ArtworkData, type ArtworkSize } from './music-assistant-transport.js';
@@ -49,6 +49,7 @@ const searchTrackSchema = z.object({
     item_id: z.string().min(1).max(2048).optional().catch(undefined), provider: z.string().min(1).max(200).optional().catch(undefined), uri: z.string().max(4096).nullable().optional().catch(undefined), ...imageFields }).nullable().optional(), ...imageFields, ...identityFields,
   disc_number: z.number().int().nonnegative().optional(), track_number: z.number().int().nonnegative().optional(),
 });
+type ListedTrack = z.infer<typeof searchTrackSchema>;
 const mediaSchema = z.object({ item_id: z.string().min(1).max(2048), provider: z.string().min(1).max(200),
   name: z.string().min(1).max(1000), uri: z.string().max(4096).nullable().optional(), version: z.string().max(500).default(''), artist_type: z.string().max(100).optional(), ...imageFields, ...identityFields });
 const albumSchema = mediaSchema.extend({ year: z.number().int().nullable().optional(), artists: searchTrackSchema.shape.artists,
@@ -68,6 +69,7 @@ const maxListingVariants = 2 * maxListingItems;
 const artistSearchLimit = 30;
 /** Read-only listings shared briefly by everyone; new library additions appear within this time. */
 const listingLifetime = 5 * 60_000;
+const detailBudgetMs = 3000;
 const queueItemSchema = z.object({ queue_item_id: z.string(), media_item: z.union([searchTrackSchema,
   z.object({ media_type: z.enum(['radio', 'podcast_episode', 'audiobook', 'audio_source', 'sound_effect']) }).transform(() => null)]).nullable().optional(),
   streamdetails: z.object({ provider: z.string(), item_id: z.string(), audio_format: reportedStreamInfoSchema,
@@ -106,6 +108,8 @@ export class MusicAssistantClient implements MusicAssistantReader {
   /** Matches the transport's four artwork sockets, so a fetch's deadline starts when it is sent. */
   private imageLine = new WorkQueue(256, 4);
   private browseImages = new BoundedCache<{ image?: z.infer<typeof imageSchema> }>(128);
+  private recordingDetails = new BoundedCache<string>(4096, 2 * 1024 * 1024);
+  private detailReads = new WorkQueue(32, 2);
   /** Listings are the same for everyone in the room. Kept as JSON text: exact size, no shared objects. */
   private listings = new BoundedCache<string>(64, 16 * 1024 * 1024);
   private listingReads = new Map<string, { read: Promise<string>; controller: AbortController; callers: number }>();
@@ -130,18 +134,21 @@ export class MusicAssistantClient implements MusicAssistantReader {
     if (!command || !listingCommands.has(command) || requestPriority() === 'playback' || this.options.cacheListings === false) return this.transport.read(path, command, args, binary);
     const key = JSON.stringify([command, args]); const cached = this.listings.get(key);
     if (cached !== undefined) return Promise.resolve(JSON.parse(cached) as unknown);
+    const lifetime = Math.max(this.timeoutMs, requestPriority() === 'bulk' ? 30_000 : 12_000);
+    return this.sharedRead(key, lifetime, async () => {
+      const text = JSON.stringify(await this.transport.read(path, command, args, binary));
+      if (!operationSignal()?.aborted) this.listings.set(key, text, { expires: Date.now() + listingLifetime, size: text.length });
+      return text;
+    });
+  }
+  private sharedRead(key: string, lifetime: number, load: () => Promise<string>) {
     let shared = this.listingReads.get(key);
     if (!shared) {
       if (this.listingReads.size >= 64) return Promise.reject(new AppError(429, 'Too many pending catalogue reads. Try again shortly.'));
       // Each caller keeps its own deadline. The shared read has a separate bounded lifetime
       // and is cancelled only after the last caller (including a prefetch) leaves.
       const controller = new AbortController();
-      const lifetime = Math.max(this.timeoutMs, requestPriority() === 'bulk' ? 30_000 : 12_000);
-      const read = background(() => operation('catalogue-read', () => this.transport.read(path, command, args, binary), lifetime, controller.signal)).then(value => {
-        const text = JSON.stringify(value);
-        if (!controller.signal.aborted) this.listings.set(key, text, { expires: Date.now() + listingLifetime, size: text.length });
-        return text;
-      });
+      const read = background(() => operation('catalogue-read', load, lifetime, controller.signal));
       shared = { read, controller, callers: 0 }; this.listingReads.set(key, shared);
       const clear = () => { if (this.listingReads.get(key)?.read === read) this.listingReads.delete(key); };
       void read.then(clear, clear);
@@ -535,8 +542,59 @@ export class MusicAssistantClient implements MusicAssistantReader {
           return t;
         });
       });
+      if (albumId.startsWith('group:')) await this.enrichAlbumTracks(page.items);
       return { ...page, items: await this.grouped('track', page.items, t => this.track(t)) }; // First source order, including discs; unmatched tracks follow.
     });
+  }
+  /** Some services omit ISRCs on album listings but include them on the individual track.
+   * Keep the original album order, mappings and availability. Only borrow verified IDs. */
+  private async enrichAlbumTracks(items: ListedTrack[]) {
+    const candidates = albumTrackCandidates(items);
+    const pending = candidates.keys();
+    const details = new Map<ListedTrack, IdentityMedia>();
+    // Leave time to group and return the listing even near the request deadline.
+    const deadline = performance.now() + Math.min(detailBudgetMs, remaining(Infinity) - 250);
+    let reads = 0;
+    await Promise.all([0, 1].map(async () => {
+      for (const item of pending) {
+        remaining(Infinity);
+        const uri = item.uri || `${item.provider}://track/${item.item_id}`;
+        const key = JSON.stringify(['recording', item.provider, item.item_id, item.version, uri]);
+        let detail: IdentityMedia;
+        const cached = this.options.cacheListings !== false && this.recordingDetails.get(key);
+        if (cached) detail = JSON.parse(cached);
+        else {
+          const ms = deadline - performance.now();
+          if (ms <= 0 || reads >= 32) continue;
+          reads++;
+          try {
+            detail = await budget(ms, () => this.sharedRead(key, detailBudgetMs, () =>
+              this.detailReads.run(() => this.recordingDetail(item, uri, key), 'recording-detail'))) as IdentityMedia;
+          } catch { continue; } // Optional reads must never hide an otherwise usable album.
+        }
+        if (sameMetadataPresentation('track', item, detail)) details.set(item, detail);
+      }
+    }));
+    for (const [item, detail] of details) {
+      // Details may reveal an edition conflict (e.g. clean vs explicit) absent
+      // from the lightweight listing. Check both sides before borrowing IDs.
+      if (candidates.get(item)!.some(other => !sameMetadataPresentation('track', detail, other) ||
+        (details.has(other) && !sameMetadataPresentation('track', detail, details.get(other)!)))) continue;
+      const known = new Set(recordingIds(item).map(([type]) => type));
+      const extra = recordingIds(detail).filter(([type]) => !known.has(type));
+      if (item.external_ids.length + extra.length <= 100) item.external_ids.push(...extra);
+    }
+  }
+  private async recordingDetail(item: ListedTrack, uri: string, key: string) {
+    const full = searchTrackSchema.parse(await this.read('/api', 'music/item_by_uri', { uri, allow_update_metadata: false }));
+    if (!matchesReference(full, { provider: item.provider, itemId: item.item_id, version: item.version, uri })) {
+      throw new AppError(422, 'The returned recording did not match the album track.');
+    }
+    const text = JSON.stringify(recordingEvidenceSchema.parse(full));
+    if (this.options.cacheListings !== false && !operationSignal()?.aborted && recordingIds(full).length && sameMetadataPresentation('track', item, full)) {
+      this.recordingDetails.set(key, text, { expires: Date.now() + 24 * 60 * 60_000, size: text.length });
+    }
+    return text;
   }
   /** One album's tracks in album order, addressed by a streaming service's own album ID (for
    * example from a shared album link). Fails when that service isn't connected in Music Assistant. */

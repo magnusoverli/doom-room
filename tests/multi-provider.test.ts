@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { MusicAssistantClient } from '../src/music-assistant.js';
@@ -517,11 +517,12 @@ test('metadata-matched albums merge for browsing while recording substitution st
   } });
   const artistGroup = (await client.artists('Metallica')).items[0]!;
   assert.equal(artistGroup.matchKind, 'identity');
-   const albums = await client.albums(artistGroup.id); assert.equal(albums.items.length, 1);
-   assert.equal(albums.items[0]!.matchKind, 'metadata');
-   assert.equal((await client.tracks(albums.items[0]!.id)).items.length, 2);
-   const tidalAlbum = albums.items[0]!.sources!.find(a => a.provider === 'tidal')!;
-  await client.tracks(tidalAlbum.id); assert.equal(calls.at(-1)!.args.provider_instance_id_or_domain, 'tidal');
+  const albums = await client.albums(artistGroup.id); assert.equal(albums.items.length, 1);
+  assert.equal(albums.items[0]!.matchKind, 'metadata');
+  assert.equal((await client.tracks(albums.items[0]!.id)).items.length, 2);
+  const tidalAlbum = albums.items[0]!.sources!.find(a => a.provider === 'tidal')!;
+  const exact = await client.tracks(tidalAlbum.id);
+  assert.deepEqual(exact.items.map(item => item.provider), ['tidal']);
   const results = await client.search('Sandman'); assert.equal(results.length, 2);
   const group = results[0]!; assert.equal(group.matchKind, undefined);
   assert.equal((await client.resolveTrack(group.id)).provider, 'spotify');
@@ -529,6 +530,81 @@ test('metadata-matched albums merge for browsing while recording substitution st
   const spotify = await client.captureTrack(results[0]!.id); const tidal = await client.captureTrack(results[1]!.id);
   assert.notDeepEqual(spotify.recording, tidal.recording);
   assert.equal(spotify.recording.provider, 'spotify'); assert.equal(tidal.recording.provider, 'tidal');
+});
+
+// Spotify album listings can omit every ISRC even though individual track reads include them.
+function albumSong(provider: string, number: number, identified = provider === 'tidal') {
+  const id = String(number);
+  return { ...media(provider, 'track', `Song ${number}`, identified ? [['isrc', `NOABC17${id.padStart(5, '0')}`]] : []),
+    item_id: id, uri: `${provider}://track/${id}`, provider_mappings: [{ item_id: id, provider_instance: provider, provider_domain: provider }],
+    artists: [{ name: 'Kari Bremnes' }], album: { name: 'Det vi har', year: provider === 'spotify' ? 2017 : undefined },
+    duration: provider === 'spotify' ? 200 : 201, track_number: number, disc_number: 1 };
+}
+
+async function pairedAlbum(t: TestContext, listing: (provider: string) => unknown[], detail: (uri: string) => unknown) {
+  const image = { proxy_id: 'a'.repeat(64) }; const reads: string[] = [];
+  let pending = 0; let peak = 0;
+  const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE', 8000, { async read(_path, command, args = {}) {
+    const data = args as Record<string, unknown>; const provider = data.provider_instance_id_or_domain as string;
+    if (command === 'music/search') return (data.media_types as string[])[0] === 'artist'
+      ? { artists: ['spotify', 'tidal'].map(p => ({ ...artist(p), name: 'Kari Bremnes', image })) } : { albums: [] };
+    if (command === 'music/artists/artist_albums') return [{ ...media(provider, 'album', 'Det vi har'), artists: [{ name: 'Kari Bremnes' }], year: 2017, image }];
+    if (command === 'music/albums/album_tracks') return listing(provider);
+    assert.equal(command, 'music/item_by_uri'); assert.equal(data.allow_update_metadata, false);
+    reads.push(String(data.uri)); peak = Math.max(peak, ++pending);
+    try { await new Promise(resolve => setImmediate(resolve)); return await detail(String(data.uri)); }
+    finally { pending--; }
+  } });
+  t.after(() => client.close());
+  const group = (await client.artists('bremnes')).items[0]!;
+  const album = (await client.albums(group.id)).items[0]!;
+  return { client, browse: () => client.tracks(album.id), reads, get peak() { return peak; } };
+}
+
+test('album browsing fills only missing recording IDs, shares reads and keeps both exact sources for saving', async t => {
+  const songs = Array.from({ length: 11 }, (_, i) => i + 1);
+  const f = await pairedAlbum(t, provider => songs.map(n => albumSong(provider, n)), uri => albumSong('spotify', Number(uri.split('/').at(-1)), true));
+  const [page, concurrent] = await Promise.all([f.browse(), f.browse()]);
+  assert.deepEqual(concurrent, page);
+  assert.deepEqual(page.items.map(item => item.title), songs.map(n => `Song ${n}`));
+  assert.ok(page.items.every(item => item.matchKind === 'identity' && item.sources?.map(s => s.provider).join() === 'spotify,tidal'));
+  assert.deepEqual(await f.browse(), page);
+  assert.deepEqual(f.reads, songs.map(n => `spotify://track/${n}`));
+  assert.equal(f.peak, 2);
+  assert.ok(!JSON.stringify(page).includes('NOABC'));
+  const saved = await f.client.captureTrack(page.items[0]!.id);
+  assert.equal(f.reads.length, 12, 'Saving still resolves the recording afresh.');
+  assert.equal(saved.recording.equivalents?.[0]?.provider, 'tidal');
+});
+
+test('album checks skip known matches, incompatible tracks and exclusives; failed or contradictory details cannot merge songs', async t => {
+  const f = await pairedAlbum(t, provider => {
+    const song = (n: number) => albumSong(provider, n);
+    return [albumSong(provider, 1, true), { ...song(2), duration: provider === 'spotify' ? 190 : 201 },
+      { ...song(3), version: provider === 'spotify' ? 'Live' : '' }, { ...song(4), disc_number: provider === 'spotify' ? 1 : 2 },
+      song(5), song(6), song(7), song(8), { ...song(9), metadata: { explicit: provider === 'tidal' ? true : null } },
+      ...(provider === 'tidal' ? [song(10)] : [])];
+  }, uri => {
+    if (uri.endsWith('/5')) throw new Error('Unavailable');
+    if (uri.endsWith('/6')) return albumSong('tidal', 6); // Wrong provider, even though title and ISRC match.
+    if (uri.endsWith('/7')) return { ...albumSong('spotify', 7, true), name: 'Unrelated song' };
+    if (uri.endsWith('/9')) return { ...albumSong('spotify', 9, true), metadata: { explicit: false } };
+    return { ...albumSong('spotify', 8, true), external_ids: [['isrc', 'NOABC1700099']] };
+  });
+  const page = await f.browse();
+  assert.deepEqual(f.reads, [5, 6, 7, 8, 9].map(n => `spotify://track/${n}`));
+  assert.equal(page.items.length, 18);
+  assert.deepEqual(page.items.filter(item => item.sources).map(item => item.title), ['Song 1']);
+  assert.equal(page.items.at(-1)!.title, 'Song 10');
+});
+
+test('slow optional recording reads leave time to return the original album', async t => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; }); t.after(() => finish());
+  const f = await pairedAlbum(t, provider => [albumSong(provider, 1)], () => pending);
+  const page = await operation('browse', f.browse, 500);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual(page.items.map(item => item.provider), ['spotify', 'tidal']);
 });
 
 test('metadata display grouping preserves known conflicts/editions and does not arbitrarily pair ambiguous provider results', () => {

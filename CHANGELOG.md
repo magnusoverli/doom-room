@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.1.17] — 2026-12-13
+
+- Fix repeated album tracks when a music service omits recording IDs from its album listing. Doom Room checks likely duplicates and keeps both playback sources when it confirms a match.
+
 ## [2.1.16] — 2026-12-13
 
 - **Online access changes on upgrade.** If **Online invitations** is enabled, anyone who reaches the public address can see the display, participant names and pictures, and join. This includes previously shared links. Turn off **Online invitations** in Home Assistant before updating if you want to keep access local.

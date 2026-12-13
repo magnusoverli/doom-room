@@ -100,6 +100,39 @@ function metadataKey(kind: Kind, item: IdentityMedia): string {
   return JSON.stringify([text(item.name), text(item.version), kind === 'artist' ? [] : item.artists?.map(a => text(a.name)),
     kind === 'track' ? [item.album && text(item.album.name), text(item.album?.version ?? '')] : []]);
 }
+
+const recordingTypes = ['isrc', 'musicbrainz_recordingid'];
+export function recordingIds(item: IdentityMedia): [string, string][] {
+  return recordingTypes.flatMap(type => [...ids(item, type)].map(id => [type, id] as [string, string]));
+}
+
+/** Metadata only decides which incomplete listings merit a read. It never joins recordings. */
+export function albumTrackCandidates<T extends IdentityMedia>(items: T[]): Map<T, T[]> {
+  const slots = new Map<string, T[]>();
+  const candidates = new Map<T, T[]>();
+  const check = (item: T, other: T) => {
+    if (!candidates.has(item)) candidates.set(item, []);
+    candidates.get(item)!.push(other);
+  };
+  let comparisons = 0;
+  for (const item of items) {
+    if (!item.track_number) continue;
+    const key = `${item.disc_number || 1}:${item.track_number}:${metadataKey('track', item)}`;
+    const others = slots.get(key) ?? [];
+    for (const other of others) {
+      if (++comparisons > 20_000) return candidates;
+      if (sameCatalogueItem('track', item, other) || !sameMetadataPresentation('track', item, other)) continue;
+      // If neither listing has an ID, both need checking. With one identified
+      // side, only look up its counterpart. Disjoint ID types need both reads.
+      const left = recordingIds(item); const right = recordingIds(other);
+      if (!left.length || right.length) check(item, other);
+      if (!right.length || left.length) check(other, item);
+    }
+    others.push(item); slots.set(key, others);
+  }
+  return candidates;
+}
+
 function evidenceProfile(item: IdentityMedia): string {
   const external = (media: { external_ids?: [string, string][] }) => ['musicbrainz_artistid', 'musicbrainz_albumid', 'musicbrainz_releasegroupid', 'barcode', 'musicbrainz_recordingid', 'musicbrainz_trackid', 'isrc', 'acoustid']
     .map(type => [...ids(media, type)].sort());
