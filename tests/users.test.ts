@@ -58,8 +58,8 @@ test('one permanent user has one private playlist and one seat across devices, t
   assert.equal((await fresh.ensureList(second.token, '')).view.upcoming[0]!.id, added.entryId);
 });
 
-test('same names remain separate users; wrong PINs, cooldowns and expiration never grant access', async t => {
-  const f = await fixture(t); const a = await f.users.register('Sam', '1234'); const b = await f.users.register('Sam', '9876');
+test('wrong PINs, cooldowns and expiration never grant access to another user', async t => {
+  const f = await fixture(t); const a = await f.users.register('Sam', '1234'); const b = await f.users.register('Sam B', '9876');
   assert.notEqual(a.user.id, b.user.id);
   for (let i = 0; i < 5; i++) await assert.rejects(f.users.login(a.user.id, '9876'), status(401));
   await assert.rejects(f.users.login(a.user.id, '1234'), status(429));
@@ -69,10 +69,10 @@ test('same names remain separate users; wrong PINs, cooldowns and expiration nev
   f.advance(366 * 24 * 60 * 60_000); assert.equal(f.users.current(a.token), undefined);
 });
 
-test('current-user control and reveal follow the same seat across devices, never a matching display name', async t => {
+test('current-user control and reveal follow the same seat across devices, never another user', async t => {
   const f = await fixture(t);
   const first = await f.users.register('Alex', '1234'); await f.engine.joinUser(first.user.id, first.token);
-  const other = await f.users.register('Alex', '5678'); await f.engine.joinUser(other.user.id, other.token);
+  const other = await f.users.register('Alex B', '5678'); await f.engine.joinUser(other.user.id, other.token);
   const secondDevice = await f.users.login(first.user.id, '1234'); await f.engine.joinUser(secondDevice.user.id, secondDevice.token);
   const participant = (credential: string) => f.engine.view({ kind: 'participant', credential });
   const turn = participant(first.token).turnId!;
@@ -92,6 +92,37 @@ test('current-user control and reveal follow the same seat across devices, never
   await f.users.logout(secondDevice.token);
   await assert.rejects(f.engine.reveal(secondDevice.token, turn, playback.id), status(401));
   await f.engine.control(first.token, turn, playback.id, 'resume');
+});
+
+test('a new user cannot take a current user’s name, ignoring case and spacing; a deleted user’s name is free again', async t => {
+  const f = await fixture(t); const alex = await f.users.register('Alex', '1234');
+  const taken = (error: unknown) => status(409)(error) && /^Alex has already joined\./.test((error as Error).message);
+  for (const name of [' alex ', 'ALEX', 'Alex']) await assert.rejects(f.users.register(name, '5678'), taken);
+  await f.users.register('Mary Ann', '1234'); await assert.rejects(f.users.register('mary   ann', '5678'), status(409));
+  // Two devices racing for one name: whichever finishes first keeps it.
+  const race = await Promise.allSettled([f.users.register('Kim', '1111'), f.users.register('kim', '2222')]);
+  assert.deepEqual(race.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+  assert.ok(race.every(result => result.status === 'fulfilled' || status(409)(result.reason)));
+  const other = await f.users.register('Alex B', '5678');
+  assert.deepEqual(f.users.directoryView().users.map(user => user.nickname.toLowerCase()).sort(), ['alex', 'alex b', 'kim', 'mary ann']);
+  await f.users.deleteUser(alex.user.id, async () => {});
+  const again = await f.users.register('alex', '0042');
+  assert.notEqual(again.user.id, alex.user.id); assert.notEqual(again.user.id, other.user.id);
+});
+
+test('older users who share a name keep it, and a new user still cannot take it', async t => {
+  const directory = await mkdtemp('/tmp/opencode/doom-room-legacy-');
+  const store = new FileStore(directory); const lists = new PreparationManager(new PreparationFileStore(directory));
+  const participants = await Promise.all([0, 1].map(async () => {
+    const token = randomBytes(32).toString('base64url'); await new PreparationIdentity(lists, directory).ensure(token, '');
+    return { id: randomUUID(), nickname: 'Sam', credentialHash: createHash('sha256').update(token).digest('hex') };
+  }));
+  await store.save({ ...newRoom(), currentId: participants[0]!.id, active: participants.map(person => person.id), participants });
+  const engine = new Engine(store, new FakePlayback(3600), 'http://localhost:3000'); await engine.init();
+  t.after(() => engine.adapter.close());
+  const users = new UserManager(directory, lists, engine); await users.ready;
+  assert.deepEqual(users.directoryView().users.map(user => user.nickname), ['Sam', 'Sam']);
+  await assert.rejects(users.register('sam', '1234'), status(409));
 });
 
 test('PIN reset revokes browser and playlist credentials, including subscribed streams, without changing music or membership', async t => {

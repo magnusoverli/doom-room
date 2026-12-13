@@ -156,7 +156,13 @@ for (const entryPath of ['/participant', '/join']) test(`joining through ${entry
     await expect(page.locator('body')).not.toContainText('Saved selection');
     await expect(page.locator('.preparation-list')).toHaveCount(0);
     expect((await page.request.get(isolatedApp.origin + '/api/participant/state')).status()).toBe(401);
-    await page.getByLabel('Display name').fill('Returning listener'); await page.getByLabel('4-digit PIN', { exact: true }).fill('1234'); await page.getByRole('button', { name: 'Join room', exact: true }).click();
+    // A taken name offers that user's PIN entry; it never joins by name.
+    await page.getByLabel('Display name').fill('returning LISTENER'); await page.getByLabel('4-digit PIN', { exact: true }).fill('1234');
+    await expect(page.getByText('Returning listener has already joined. Is that you?', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Join room', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Yes, continue as Returning listener', exact: true })).toBeFocused();
+    expect((await page.request.get(isolatedApp.origin + '/api/participant/state')).status()).toBe(401);
+    await page.getByLabel('Display name').fill('Another listener'); await page.getByRole('button', { name: 'Join room', exact: true }).click();
     await expect(page.locator('.participant-hero')).toBeVisible();
     await expect(page.locator('.list-empty')).toHaveText('No songs yet. Search to add one.');
     const library = await (await page.request.get(isolatedApp.origin + '/api/participant/preparations/state')).json();

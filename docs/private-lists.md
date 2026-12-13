@@ -37,11 +37,11 @@ Doom Room opens the link like any public web address. The two apps share no acco
 
 ## Continue as yourself
 
-New users enter a display name and choose a four-digit PIN (including leading zeroes). On another device, select your name/avatar and enter that PIN. Remembered browsers continue automatically. Multiple devices share the same playlist and one place in the listening order. Use **Menu → Log out** on any page to sign out of that browser and return to the user picker. Your playlist, listening-order place and other signed-in devices are kept.
+New users enter a display name and choose a four-digit PIN (including leading zeroes). Each name belongs to one user, ignoring case and spacing. On another device, select your name/avatar and enter that PIN; typing your name instead offers the same choice. Remembered browsers continue automatically. Multiple devices share the same playlist and one place in the listening order. Use **Menu → Log out** on any page to sign out of that browser and return to the user picker. Your playlist, listening-order place and other signed-in devices are kept.
 
 User deletion is managed in **Host → Settings → Users** and also removes their place in the listening order.
 
-- A matching display name never grants access to another participant’s songs.
+- A matching display name never grants access to another participant’s songs; only their PIN does. Users who already shared a name before names became unique keep it.
 - Clearing browser credentials or changing the guest address requires selecting yourself and entering your PIN again.
 - Forgotten PINs can be replaced under **Host → Settings → Users**. Reset signs out remembered devices while keeping the playlist, listening order and current playback intact.
 - A load or storage failure is reported as an error, not treated as permission to replace saved songs with an empty list.

@@ -34,7 +34,7 @@ Playback controls reconnect automatically. Check **Settings → Playback** for t
 
 ## A private list disappeared
 
-Select your existing name/avatar and enter your four-digit PIN. Remembered browsers continue automatically, and every device uses your same playlist. A matching display name alone is not proof of ownership: creating another user with the same name creates a separate identity. If you forgot your PIN, ask the host to set a replacement under Settings → Users. Existing users upgrading from browser-only recognition can choose their first PIN on their remembered device. Load failures show an error and do not replace existing songs with an empty list. The host UI cannot inspect another person's list.
+Select your existing name/avatar and enter your four-digit PIN. Remembered browsers continue automatically, and every device uses your same playlist. A matching display name alone is not proof of ownership. Names are unique, so typing yours on the join page offers to continue as you with your PIN instead of creating a second user. If you forgot your PIN, ask the host to set a replacement under Settings → Users. Existing users upgrading from browser-only recognition can choose their first PIN on their remembered device. Load failures show an error and do not replace existing songs with an empty list. The host UI cannot inspect another person's list.
 
 ## Saving or backup fails
 

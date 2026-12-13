@@ -57,14 +57,14 @@ async function fixture(t: TestContext) {
       const index = buffer.indexOf('\n\n'); const frame = buffer.slice(0, index); buffer = buffer.slice(index + 2); return frame;
     };
   }
-  async function joinMember() {
-    const joined = await request('/api/participant/join', { nickname: 'Same nickname', pin: '1234' }); assert.equal(joined.status, 200);
+  async function joinMember(nickname: string) {
+    const joined = await request('/api/participant/join', { nickname, pin: '1234' }); assert.equal(joined.status, 200);
     const membership = cookie(joined);
     const initialized = await request(prefix + '/init', {}, membership); assert.equal(initialized.status, 200);
     const privateCookie = cookie(initialized); const preparation = await initialized.json() as PreparationView;
     return { membership, privateCookie, credentials: `${membership}; ${privateCookie}`, preparation, cookieHeader: initialized.headers.get('set-cookie')! };
   }
-  const first = await joinMember(); const second = await joinMember();
+  const first = await joinMember('First listener'); const second = await joinMember('Second listener');
   await running.integrations.save(remote.origin, 'fixture-token', 0); await running.integrations.selectDestination('sonos:room', running.integrations.view().revision);
   await running.adapter.refresh();
   async function add(member = first) {
@@ -268,7 +268,7 @@ test('bounded thumbnail variants remain owner-authorized and independently cache
   assert.equal((await f.request(`${url}?size=128`, undefined, f.second.privateCookie)).status, 404);
 });
 
-test('owner APIs and streams stay private across matching nicknames and room removal; obsolete identity endpoints are absent', async t => {
+test('owner APIs and streams stay private between listeners and across room removal; obsolete identity endpoints are absent', async t => {
   const f = await fixture(t);
   assert.notEqual(f.first.preparation.ownerId, f.second.preparation.ownerId);
   assert.equal((await f.request(prefix + '/state')).status, 401);

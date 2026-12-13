@@ -9,6 +9,7 @@ import { SerialQueue } from './serial.js';
 import { listDirectory, readPrivateJson, writePrivateJson, removePrivateFile } from './store.js';
 import { operation, remaining } from './operation.js';
 import { nativeWork } from './native-work.js';
+import { sameDisplayName } from './display-name.js';
 import type { UserPictures } from './user-pictures.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -32,6 +33,11 @@ type User = z.infer<typeof userSchema>;
 const lifetime = 365 * 24 * 60 * 60_000;
 const maxUserBytes = 8 * 1024 * 1024;
 const profile = (user: User): UserProfile => ({ id: user.id, nickname: user.nickname, pinRequired: !user.pin });
+/** A new user needs a name no current user has, ignoring case and spacing. Older users who share a name keep it. */
+function refuseTakenName(users: User[], name: string) {
+  const existing = users.find(user => !user.deleting && sameDisplayName(user.nickname, name));
+  if (existing) throw new AppError(409, `${existing.nickname} has already joined. If that’s you, choose your name and enter your PIN. Otherwise, pick a different name.`);
+}
 
 /** Stable users and independently revocable browser sessions. PIN work never occupies the audio lane. */
 export class UserManager {
@@ -168,8 +174,7 @@ export class UserManager {
   private async registerUser(nickname: string, pin: string, registration?: string, previous = '') {
     await this.ready;
     if (this.state.deleted.some(user => user.registration && user.registration === registration)) throw new AppError(401, 'This user was deleted. Start a new user registration.');
-    // A fresh registration may reuse any display name. A deleted browser's old list
-    // cookie is neither an adoption candidate nor a reason to block a new identity.
+    // A deleted browser's old list cookie is neither an adoption candidate nor a reason to block a new identity.
     if (previous && !this.ownerAvailable(previous.split('.')[0]!)) previous = '';
     const name = z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f\x7f]+$/).parse(nickname);
     const previousOwner = previous ? await this.preparations.ownerForBinding(previous) : undefined;
@@ -186,6 +191,7 @@ export class UserManager {
         return this.login(existing.id, pin);
       }
     }
+    refuseTakenName(this.state.users, name);
     const verifier = await this.makePin(pin);
     return this.queue.run(async () => {
       this.check(); const state = structuredClone(this.state);
@@ -193,6 +199,7 @@ export class UserManager {
       if (previousOwner && !this.ownerAvailable(previousOwner)) throw new AppError(401, 'This user was deleted. Start a new user registration.');
       if (state.users.length >= 1000) throw new AppError(409, 'The user directory is full.');
       if (previousOwner && state.users.some(user => user.ownerId === previousOwner)) throw new AppError(409, 'This user was already restored. Select your name and enter your PIN.');
+      refuseTakenName(state.users, name);
       const id = randomUUID(); const ownerId = previousOwner ?? randomUUID();
       const user: User = { id, ownerId, listPending: !previousOwner, nickname: name, pin: verifier, version: 1, registration,
         sessions: [], legacyListHashes: [], failures: 0, blockedUntil: 0 };

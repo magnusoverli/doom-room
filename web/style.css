@@ -211,6 +211,10 @@ body:has(.saved-tracks.is-sorting) { cursor:grabbing; }
 .pin-toggle { position:absolute; top:1px; right:1px; bottom:1px; min-height:0; padding:0 14px; border:0; border-radius:0 7px 7px 0; background:transparent; color:var(--accent); font-size:.8125rem; font-weight:650; letter-spacing:0; }
 .pin-toggle:focus-visible { outline-offset:-3px; }
 .join-notice { margin:18px 0 0; font-size:13px; }
+/* A typed name that already belongs to someone: the offer to continue as them sits under the field. */
+.join-name-taken { padding:12px 14px; border:1px solid #4a6040; border-radius:10px; background:#1f2c22; }
+.join-name-taken > p { margin:0; }
+.join-name-taken > button { width:100%; margin:10px 0 8px; }
 
 @media(max-width:1250px) {
   .host-live-actions { flex-basis:190px; }

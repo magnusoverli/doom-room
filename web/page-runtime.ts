@@ -820,7 +820,11 @@ function joinForm() {
           : { nickname, pin: pinDraft, operation: registrationOperation });
         pinDraft = ''; registrationOperation = operationId();
         if (page === 'join') navigate(appPath('/participant'), true); else participantAccess.enter(next);
-      } catch (cause) { joinError = cause instanceof Error ? cause.message : 'Could not join the room. Try again.'; }
+      } catch (cause) {
+        joinError = cause instanceof Error ? cause.message : 'Could not join the room. Try again.';
+        // Someone may have just taken this name on another device: list them, so the form can offer them.
+        if (!selectedUser) void loadUsers();
+      }
     }); },
   }, entryNodes.get('join-form', () => new ViewNodes()));
 }
