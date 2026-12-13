@@ -11,6 +11,14 @@ export function metadataOnly<T extends { item_id: string; provider: string; prov
     provider_instance: `${item.provider}--private-instance`, available: item.provider_mappings?.[0]?.available ?? true }] };
 }
 
+/** Signal when all expected requests have arrived, then hold their responses until released. */
+function readGate(count = 1) {
+  let enter!: () => void; let release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const released = new Promise<void>(resolve => { release = resolve; });
+  return { remaining: count, enter, released, control: { entered, release } };
+}
+
 /** Synthetic Music Assistant only; it never reaches a real speaker or upstream service. */
 export async function startMusicAssistantFixture(port = 0) {
   const jpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#608040' } }).jpeg({ quality: 95 }).toBuffer();
@@ -65,10 +73,8 @@ export async function startMusicAssistantFixture(port = 0) {
   }
   let imageMode: 'png' | 'svg' | 'redirect' | 'oversized' = 'png';
   const imageCalls: string[] = [];
-  let imageDelay = 0;
-  let imageGate: { entered(): void; released: Promise<void> } | undefined;
-  let nextVolumeDelay = 0;
-  let volumeReadPending = false;
+  let imageGate: ReturnType<typeof readGate> | undefined;
+  let volumeGate: ReturnType<typeof readGate> | undefined;
   let volumeClamp: number | undefined;
   const calls: { command: string; args: Record<string, unknown> }[] = [];
   const info = { server_id: randomUUID(), onboard_done: true, server_version: '2.fixture', schema_version: 65, min_supported_schema_version: 28 };
@@ -112,8 +118,11 @@ export async function startMusicAssistantFixture(port = 0) {
       const params = new URL(req.url, 'http://fixture').searchParams;
       // Match MA's actual imageproxy size allowlist, including rejection of the former 128px request.
       if (!['0', '80', '160', '256', '512', '1024'].includes(params.get('size') ?? '0')) { res.writeHead(400); res.end('Unsupported image size'); return; }
-      if (imageGate) { const gate = imageGate; imageGate = undefined; gate.entered(); await gate.released; }
-      if (imageDelay) await new Promise(resolve => setTimeout(resolve, imageDelay));
+      if (imageGate) {
+        const gate = imageGate;
+        if (--gate.remaining === 0) { imageGate = undefined; gate.enter(); }
+        await gate.released;
+      }
       if (!authorizations.includes(req.headers.authorization ?? '')) { res.writeHead(401); res.end(); return; }
       if (imageMode === 'redirect') { res.writeHead(302, { Location: 'http://169.254.169.254/private' }); res.end(); return; }
       if (imageMode === 'svg') { res.setHeader('Content-Type', 'image/svg+xml'); res.end('<svg><script>PRIVATE</script></svg>'); return; }
@@ -139,8 +148,6 @@ export async function startMusicAssistantFixture(port = 0) {
       const snapshot = JSON.stringify(queue); gate.entered();
       res.statusCode = await gate.result ? 503 : 200; res.end(snapshot); return;
     }
-    const volumeDelay = command === 'players/get' ? nextVolumeDelay : 0;
-    if (volumeDelay) { nextVolumeDelay = 0; volumeReadPending = true; }
     if (queue.state === 'playing') queue.elapsed_time += Math.max(0, Date.now() / 1000 - queue.elapsed_time_last_updated);
     queue.elapsed_time_last_updated = Date.now() / 1000;
     if (failed) { res.statusCode = 503; res.end('PRIVATE connection details'); return; }
@@ -151,7 +158,13 @@ export async function startMusicAssistantFixture(port = 0) {
     else if (command === 'auth/token/revoke') result = null;
     else if (command === 'players/all') result = speakers;
     else if (command === 'providers') result = [{ domain: 'spotify', instance_id: 'spotify--private-instance', type: 'music', available: true }, { domain: 'builtin', type: 'music', available: true }, { domain: 'sonos', type: 'player', available: true }];
-    else if (command === 'players/get') result = { ...player, player_id: args.player_id };
+    else if (command === 'players/get') {
+      result = { ...player, player_id: args.player_id };
+      if (volumeGate) {
+        const gate = volumeGate; volumeGate = undefined; gate.enter();
+        await gate.released;
+      }
+    }
     else if (command === 'players/cmd/volume_set') player.volume_level = volumeClamp ?? args.volume_level;
     else if (command === 'players/cmd/group_volume') player.group_volume = volumeClamp ?? args.volume_level;
     else if (command === 'music/search' && args.media_types[0] === 'album') result = { albums: [] };
@@ -262,7 +275,6 @@ export async function startMusicAssistantFixture(port = 0) {
       queue.elapsed_time = args.position; queue.elapsed_time_last_updated = Date.now() / 1000; queue.state = 'playing'; player.playback_state = 'playing';
     }
     else { res.statusCode = 400; res.end('Unexpected command'); return; }
-    if (volumeDelay) { await new Promise(resolve => setTimeout(resolve, volumeDelay)); volumeReadPending = false; }
     if (lostAcknowledgement === command) { lostAcknowledgement = undefined; res.destroy(); }
     else res.end(JSON.stringify(result));
     if (/^player_queues\/(play_media|pause|resume|stop|seek|autoplay|repeat|shuffle)$/.test(command)) notify('queue_updated', queue.queue_id, queue);
@@ -323,12 +335,7 @@ export async function startMusicAssistantFixture(port = 0) {
       inventoryGate = { entered: enter, result }; return { entered, release };
     },
     imageMode(mode: typeof imageMode) { imageMode = mode; },
-    holdNextImageRead() {
-      let enter!: () => void; let release!: () => void;
-      const entered = new Promise<void>(resolve => { enter = resolve; });
-      const released = new Promise<void>(resolve => { release = resolve; });
-      imageGate = { entered: enter, released }; return { entered, release };
-    },
+    holdImageReads(count = 1) { imageGate = readGate(count); return imageGate.control; },
     /** Adds songs to the fixture album ("Fixture artist" → "Fixture album"); each one plays like the fixture song. */
     addTracks(songs: { title: string; artist?: string; album?: string; duration?: number }[]) {
       return songs.map(song => {
@@ -339,9 +346,7 @@ export async function startMusicAssistantFixture(port = 0) {
         extraTracks.push(added); return added;
       });
     },
-    delayImages(ms: number) { imageDelay = ms; },
-    delayNextVolumeRead(ms: number) { nextVolumeDelay = ms; },
-    get volumeReadPending() { return volumeReadPending; },
+    holdNextVolumeRead() { volumeGate = readGate(); return volumeGate.control; },
     clampVolume(level: number) { volumeClamp = level; },
     parkPaused() { primaryQueue.state = 'idle'; primaryQueue.active = false; primaryQueue.ended = false; primaryQueue.elapsed_time = 0; primaryPlayer.playback_state = 'idle'; primaryPlayer.active_source = null; },
     finish() { primaryQueue.state = 'idle'; primaryQueue.ended = true; notify(); }, fail(value: boolean) { failed = value; },

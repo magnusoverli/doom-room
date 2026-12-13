@@ -26,16 +26,19 @@ test('search has headroom beyond MA eight-second partial-result cutoff while nor
   assert.deepEqual(await transport.read('/api', 'music/search', { search_query: 'fixture' }), { tracks: [] });
 });
 
-test('HTTP connections are reused per lane, with independent capacity for controls and explicit disposal', async t => {
+test('HTTP connections are reused per lane, with independent capacity for controls and explicit disposal', { timeout: 10_000 }, async t => {
   const remote = await startMusicAssistantFixture(); t.after(remote.close);
   const transport = new MusicAssistantTransport(remote.origin, 'fixture-token'); t.after(() => transport.close());
   await transport.read('/info'); await transport.read('/api', 'players/all'); await transport.read('/info');
   assert.equal(remote.connections, 1);
   await transport.read('/api', 'music/search', { search_query: 'fixture', media_types: ['track'] });
   assert.equal(remote.connections, 2, 'Catalogue requests have their own pool.');
-  remote.delayImages(300);
+  // Occupy all four artwork sockets until a control read has actually completed.
+  const gate = remote.holdImageReads(4); t.after(gate.release);
   const artwork = Promise.all(Array.from({ length: 8 }, () => transport.read(`/imageproxy/${'a'.repeat(64)}`, undefined, {}, true)));
-  await operation('control-capacity', () => transport.read('/api', 'players/all'), 200);
+  await gate.entered;
+  await transport.read('/api', 'players/all');
+  gate.release();
   await artwork;
   transport.close(); await assert.rejects(transport.read('/info'), /closed/);
 });

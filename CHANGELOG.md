@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.1.18] — 2026-12-13
+
+- Make release checks for artwork access, visualizer settings and speaker changes reliable on slower runners.
+
 ## [2.1.17] — 2026-12-13
 
 - Fix repeated album tracks when a music service omits recording IDs from its album listing. Doom Room checks likely duplicates and keeps both playback sources when it confirms a match.

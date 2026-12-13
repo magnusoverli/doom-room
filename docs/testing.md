@@ -17,6 +17,12 @@ The test suites cover application behaviour with isolated services and disposabl
 
 Commands are documented in [CONTRIBUTING.md](../CONTRIBUTING.md#verify-a-change). CI results are available in [GitHub Actions](https://github.com/magnusoverli/doom-room/actions). The image-publishing workflow requires the shared application checks and package tests to pass before publishing images.
 
+### Testing concurrent operations
+
+When a test requires a request to stay in flight, hold the response in the fixture. For example, call `remote.holdImageReads()`, register `t.after(gate.release)`, start the request, await `gate.entered`, commit the change, then call `gate.release()` and check the response. Use a test timeout to bound a missing event. A fixed delay cannot guarantee that a settings write finishes first.
+
+Use a controlled clock when comparing the same time window across asynchronous operations. For speaker routing, check which queue received the command and how its state changed. Background discovery can still read a previous speaker.
+
 ## Installed-system validation
 
 Online invitation tests cover the real HTTP gateway, direct joining, guest sign-in/private-library access, route isolation, forwarded-header spoofing, secure cookies, stream disconnection, stale-result rejection, persistence, and the Tailscale configuration contract with a simulated connector. They do not authenticate a real Tailscale account. Before releasing this feature, complete the guided setup on HA OS, check actual Funnel approval, join over mobile data, move between networks, expire/reauthorize the device, and verify backup/restore and disabling online access with active guest browsers. Test on both supported architectures; do not equate a mocked reachability check with an installed-system test.

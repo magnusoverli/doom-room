@@ -108,6 +108,9 @@ test('sensitivity changes reach the live packet immediately without restarting t
   legacy.close();
   await f.service.save({ revision: 0, enabled: true, delayMs: 0 });
   await eventually(() => f.service.view().state === 'ready');
+  // Compare the same presentation window across the asynchronous settings write.
+  // Otherwise frames older than 150 ms can legitimately leave the packet.
+  t.mock.method(performance, 'now', () => 1000);
   f.target.playing = true; await f.service.wake(); await f.clients[0]!.audio();
   const before = f.service.packet(); assert.equal(before.sensitivity, .9); assert.ok(before.frames.length > 20);
   await f.service.save({ revision: 1, enabled: true, delayMs: 0, sensitivity: 1.25 });

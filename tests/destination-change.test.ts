@@ -100,13 +100,13 @@ test('unchanged-credential saves keep references, but token/origin replacement, 
 test('in-flight private artwork survives a speaker-only change but is denied across a credential change', { timeout: 10_000 }, async t => {
   const f = await fixture(); t.after(f.close);
   const track = await findTrack(f.engine, f.alex, 'fixture');
-  const imageGate = f.remote.holdNextImageRead(); t.after(imageGate.release);
+  const imageGate = f.remote.holdImageReads(); t.after(imageGate.release);
   const image = f.request(track.artwork!, f.alex);
   await imageGate.entered;
   await f.manager.selectDestination('sonos:bedroom', f.manager.view().revision);
   imageGate.release();
   assert.equal((await image).status, 200);
-  const portraitGate = f.remote.holdNextImageRead(); t.after(portraitGate.release);
+  const portraitGate = f.remote.holdImageReads(); t.after(portraitGate.release);
   const portrait = f.request(track.artistArtwork!, f.alex);
   await portraitGate.entered;
   await f.manager.save(f.remote.origin, 'browser-test-token', f.manager.view().revision);
@@ -116,17 +116,21 @@ test('in-flight private artwork survives a speaker-only change but is denied acr
 
 test('speaker changes invalidate resolved playback and old volume intents, but an explicit fresh play can reuse the prepared reference', async t => {
   const f = await fixture(); t.after(f.close);
+  // An inventory check started before the switch can still read the old speaker.
+  // Give each speaker its own queue and verify where the commands actually land.
+  const bedroom = f.remote.enableTransfers();
   const track = await findTrack(f.engine, f.alex, 'fixture');
   const resolved = await f.adapter.resolve(track.id, f.context(f.alex));
   await f.manager.selectDestination('sonos:bedroom', f.manager.view().revision);
   await assert.rejects(f.adapter.play(resolved, crypto.randomUUID()), status(409));
   assert.equal(writes(f).length, 0);
-  const start = f.remote.calls.length;
   await f.engine.play(f.alex, f.host().turnId!, null, track.id);
   assert.equal(f.participant(f.alex).ownPlayback!.track.id, track.id);
-  assert.ok(f.remote.calls.slice(start).filter(call => call.command === 'player_queues/get_active_queue').every(call => call.args.player_id === 'sonos:bedroom'));
   for (const action of ['playing', 'paused']) {
     if (action === 'paused') await f.engine.control(f.alex, f.host().turnId!, f.participant(f.alex).ownPlayback!.id, 'pause');
+    assert.equal(bedroom.queue.state, action);
+    assert.equal(f.remote.queue.current_item, null);
+    assert.ok(writes(f).every(call => call.args.queue_id === bedroom.queue.queue_id));
     const epoch = f.manager.catalogueRevision; const routing = f.manager.configurationRevision;
     await assert.rejects(f.manager.selectDestination('sonos:room', f.manager.view().revision), status(409));
     assert.equal(f.manager.catalogueRevision, epoch); assert.equal(f.manager.configurationRevision, routing); assert.equal(f.manager.playbackAvailable, true);

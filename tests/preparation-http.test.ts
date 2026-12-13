@@ -359,21 +359,25 @@ test('a slow or failed private save cannot hold up another participant’s playe
   assert.equal(resumed.ownPlayback!.status, 'playing'); assert.equal(resumed.ownPlayback!.revealed, true);
 });
 
-test('saved artwork revalidates authorization and source after downloads; stale access returns no private image', async t => {
+test('saved artwork revalidates authorization and source after downloads; stale access returns no private image', { timeout: 10_000 }, async t => {
   const f = await fixture(t); const first = await f.add();
   const user = (await f.json('/api/participant/state', undefined, f.first.membership)).user!;
   const login = await f.request('/api/participant/join', { userId: user.id, pin: '1234' });
   const membership = login.headers.get('set-cookie')!.split(';')[0]!;
   const initialized = await f.request(prefix + '/init', {}, membership);
-  const newCookie = initialized.headers.get('set-cookie')!.split(';')[0]!; f.remote.delayImages(150);
-  let pending = f.request(first.view.upcoming[0]!.artwork!, undefined, f.first.privateCookie);
-  for (let i = 0; i < 100 && !f.remote.imageCalls.length; i++) await delay(2);
+  const newCookie = initialized.headers.get('set-cookie')!.split(';')[0]!;
+  const coverGate = f.remote.holdImageReads(); t.after(coverGate.release);
+  const cover = f.request(first.view.upcoming[0]!.artwork!, undefined, f.first.privateCookie);
+  await coverGate.entered;
   const state = (await f.running.preparationStore.load(first.view.ownerId))!; state.credentials.shift(); await f.running.preparationStore.save(state);
-  assert.equal((await pending).status, 401);
-  pending = f.request(first.view.upcoming[0]!.artistArtwork!, undefined, newCookie);
-  for (let i = 0; i < 100 && f.remote.imageCalls.length < 2; i++) await delay(2);
+  coverGate.release();
+  assert.equal((await cover).status, 401);
+  const portraitGate = f.remote.holdImageReads(); t.after(portraitGate.release);
+  const portrait = f.request(first.view.upcoming[0]!.artistArtwork!, undefined, newCookie);
+  await portraitGate.entered;
   await f.running.integrations.save(f.remote.origin, 'browser-test-token', f.running.integrations.view().revision);
-  assert.equal((await pending).status, 409);
+  portraitGate.release();
+  assert.equal((await portrait).status, 409);
 });
 
 test('legacy connection files gain a durable source binding once without changing routing/revisions or making network requests', async t => {

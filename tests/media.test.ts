@@ -38,6 +38,9 @@ async function fixture() {
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   });
   return { remote, manager, engine, adapter, host, alex, sam, request, origin,
+    async waitForProgress(fraction: number, signal: AbortSignal) {
+      while ((host().progress?.fraction ?? 0) < fraction) await once(engine, 'change', { signal });
+    },
     display: () => engine.view({ kind: 'display' }),
     participant: (credential: string) => engine.view({ kind: 'participant', credential }),
     close() { http.close(); adapter.close(); remote.close(); server.closeAllConnections(); server.close(); } };
@@ -126,7 +129,6 @@ test('a full album page retains its small thumbnails and simultaneous copies sha
   assert.equal(remote.imageCalls.length, 80);
   for (const id of ids) await api.artwork(id, 160);
   assert.equal(remote.imageCalls.length, 80, 'Browsing back does not thrash the former 64-entry cache.');
-  remote.delayImages(40);
   await Promise.all(Array.from({ length: 10 }, () => api.artwork(`image:${'f'.repeat(64)}`, 160)));
   assert.equal(remote.imageCalls.length, 81);
 });
@@ -259,24 +261,27 @@ test('MA rejects unsupported thumbnail sizes; legacy app URLs normalize to the s
   assert.equal((await f.request(`${artist.artwork}?size=999`, f.alex)).status, 400);
 });
 
-test('in-flight public artwork is denied after turn changes and private references expire on credential changes', async t => {
+test('in-flight public artwork is denied after turn changes and private references expire on credential changes', { timeout: 10_000 }, async t => {
   const f = await fixture(); t.after(f.close);
   const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, f.host().turnId!, null, track.id); const id = f.participant(f.alex).ownPlayback!.id;
-  await f.engine.reveal(f.alex, f.host().turnId!, id); f.remote.delayImages(100);
+  await f.engine.reveal(f.alex, f.host().turnId!, id);
+  const gate = f.remote.holdImageReads(); t.after(gate.release);
   const image = f.request(`/api/display/artwork/${id}/artwork`);
-  for (let i = 0; i < 100 && !f.remote.imageCalls.length; i++) await delay(2);
-  assert.ok(f.remote.imageCalls.length); await f.engine.advance(f.host().turnId!);
+  await gate.entered;
+  await f.engine.advance(f.host().turnId!);
+  gate.release();
   assert.equal((await image).status, 403);
   await f.manager.save(f.remote.origin, 'browser-test-token', f.manager.view().revision);
   assert.equal((await f.request(track.artwork!, f.alex)).status, 409);
 });
 
-test('public progress contains no times before reveal and never advances a turn by duration guesses', async t => {
+test('public progress contains no times before reveal and never advances a turn by duration guesses', { timeout: 10_000 }, async t => {
   const f = await fixture(); t.after(f.close);
   const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, f.host().turnId!, null, track.id); const id = f.participant(f.alex).ownPlayback!.id;
-  f.remote.queue.elapsed_time = 90; f.remote.queue.elapsed_time_last_updated = Date.now() / 1000; await delay(65);
+  f.remote.queue.elapsed_time = 90; f.remote.queue.elapsed_time_last_updated = Date.now() / 1000;
+  await f.waitForProgress(.5, t.signal);
   const hidden = f.display().progress!; assert.equal(hidden.status, 'playing'); assert.ok(hidden.fraction! >= .5 && hidden.fraction! < .6);
   assert.deepEqual(Object.keys(hidden).sort(), ['autoRevealAt', 'fraction', 'id', 'status']);
   assert.equal(hidden.autoRevealAt, .7);
@@ -284,11 +289,11 @@ test('public progress contains no times before reveal and never advances a turn 
   assert.deepEqual(Object.keys(f.host().progress!).sort(), ['autoRevealAt', 'fraction', 'id', 'status']);
   await f.engine.reveal(f.alex, f.host().turnId!, id); assert.equal(f.display().progress!.duration, 180); assert.ok(f.display().progress!.elapsed! >= 90);
   assert.equal(f.host().progress!.duration, 180); assert.ok(f.host().progress!.elapsed! >= 90);
-  await f.engine.control(f.alex, f.host().turnId!, id, 'pause'); await delay(50);
+  await f.engine.control(f.alex, f.host().turnId!, id, 'pause');
   const elapsed = f.display().progress!.elapsed!; await delay(60); assert.ok(Math.abs(f.display().progress!.elapsed! - elapsed) < .01);
   assert.equal(f.display().progress!.status, 'paused');
   await f.engine.control(f.alex, f.host().turnId!, id, 'resume');
-  f.remote.queue.elapsed_time = 181; await delay(80);
+  f.remote.queue.elapsed_time = 181; await f.waitForProgress(1, t.signal);
   assert.equal(f.host().current!.nickname, 'Alex', 'Elapsed time must not be used as a completion event.');
   assert.equal(f.display().progress!.fraction, 1);
   await f.engine.advance(f.host().turnId!); assert.equal(f.display().progress, undefined);
@@ -345,31 +350,29 @@ test('late group volume and member-only events converge without reverting or rep
   assert.equal(f.remote.calls.filter(c => c.command === 'players/cmd/group_volume').length, 1);
 });
 
-test('slow optional volume reads do not stall queue progress or overwrite a newer volume change', async t => {
+test('slow optional volume reads do not stall queue progress or overwrite a newer volume change', { timeout: 10_000 }, async t => {
   const f = await fixture(); t.after(f.close);
   const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, f.host().turnId!, null, track.id);
-  f.remote.delayNextVolumeRead(180);
-  void f.adapter.refresh(); // Explicit refresh/event, rather than polling volume on every queue sample.
-  for (let i = 0; i < 100 && !f.remote.volumeReadPending; i++) await delay(2);
-  assert.equal(f.remote.volumeReadPending, true);
-  const before = f.remote.calls.filter(call => call.command === 'player_queues/get_active_queue').length;
+  const gate = f.remote.holdNextVolumeRead(); t.after(gate.release);
+  const oldRead = f.adapter.refresh(); await gate.entered;
   await f.engine.setVolume(25, f.host().turnId!);
   const levels: (number | null)[] = []; f.engine.on('change', () => levels.push(f.host().volume!.level));
-  await delay(220);
-  assert.ok(f.remote.calls.filter(call => call.command === 'player_queues/get_active_queue').length > before + 1);
+  f.remote.queue.elapsed_time = 90; f.remote.queue.elapsed_time_last_updated = Date.now() / 1000;
+  await f.waitForProgress(.5, t.signal);
+  gate.release(); await oldRead;
+  assert.equal(f.host().volume!.level, 25);
   assert.ok(levels.length); assert.ok(levels.every(level => level === 25));
 });
 
-test('automatic speaker refresh ignores a delayed old-destination volume without blocking the new destination', async t => {
+test('automatic speaker refresh ignores a delayed old-destination volume without blocking the new destination', { timeout: 10_000 }, async t => {
   const f = await fixture(); t.after(f.close);
-  f.remote.delayNextVolumeRead(180); const oldRead = f.adapter.refresh();
-  for (let i = 0; i < 100 && !f.remote.volumeReadPending; i++) await delay(2);
-  assert.equal(f.remote.volumeReadPending, true);
+  const gate = f.remote.holdNextVolumeRead(); t.after(gate.release);
+  const oldRead = f.adapter.refresh(); await gate.entered;
   f.remote.player.volume_level = 60;
   await f.manager.selectDestination('sonos:bedroom', f.manager.view().revision); await f.adapter.refresh();
   assert.equal(f.host().volume!.level, 60);
-  await oldRead;
+  gate.release(); await oldRead;
   assert.equal(f.host().volume!.level, 60);
   assert.equal(f.remote.calls.filter(call => call.command.includes('/cmd/')).length, 0);
 });
