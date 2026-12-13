@@ -1,5 +1,5 @@
 /** Reorders the playlist by dragging a song's row. A mouse starts after a short move;
- * touch starts after a press-and-hold, so an ordinary swipe still scrolls the list.
+ * touch starts after a press-and-hold, so an ordinary swipe still scrolls.
  * Only the drop is saved: the preview moves rows with transforms and never reorders
  * the DOM, which the playlist owns. */
 type Slot = { node: HTMLElement; id: string; top: number; height: number };
@@ -8,6 +8,8 @@ type Drag = {
   id: string; source: HTMLElement; pointer: number; touch: boolean; active: boolean;
   startX: number; startY: number; y: number; offsetY: number;
   slots: Slot[]; from: number; index: number; hold?: ReturnType<typeof setTimeout>;
+  /** The strip at the top of the viewport that the page keeps clear for a sticky header, read when the drag begins. */
+  inset: number;
 };
 type Options = { enabled(): boolean; commit(id: string, ids: string[]): void };
 
@@ -15,6 +17,12 @@ const holdMs = 350;   // Touch: press this long to pick a song up.
 const mouseSlop = 6;  // Mouse: move this far to start dragging.
 const touchSlop = 8;  // Touch: moving this far before the hold completes is a scroll.
 const edge = 44;      // Dragging this close to the list's visible edge scrolls it.
+
+/** The page declares that strip as scroll-padding-top: its sticky header's height, or a small margin without one. */
+function pageTopInset() {
+  const root = globalThis.document?.documentElement;
+  return root ? parseFloat(getComputedStyle(root).scrollPaddingTop) || 0 : 0;
+}
 
 export class ListDrag {
   private drag?: Drag;
@@ -82,7 +90,7 @@ export class ListDrag {
     const top = this.list.getBoundingClientRect().top;
     const slots = rows.map(node => { const box = node.getBoundingClientRect(); return { node, id: node.dataset.entryId!, top: box.top - top, height: box.height }; });
     const drag: Drag = { id: source.dataset.entryId!, source, pointer, touch, active: false,
-      startX: x, startY: y, y, offsetY: y - source.getBoundingClientRect().top, slots, from, index: from };
+      startX: x, startY: y, y, offsetY: y - source.getBoundingClientRect().top, slots, from, index: from, inset: 0 };
     this.drag = drag;
     return drag;
   }
@@ -131,7 +139,7 @@ export class ListDrag {
   }
 
   private begin(drag: Drag) {
-    drag.active = true;
+    drag.active = true; drag.inset = pageTopInset();
     drag.source.classList.add('is-drag-source'); this.list.classList.add('is-sorting');
     this.last = performance.now(); this.frame = requestAnimationFrame(this.tick);
     this.position(drag);
@@ -164,16 +172,17 @@ export class ListDrag {
     }
   }
 
-  /** Near the list's visible top or bottom, scroll the list (or the page once the list is at its end). */
+  /** Near the list's visible top or bottom, scroll the list (or the page once the list is at its end, or when
+   * the list scrolls with the page). The visible top is below the page's sticky header. */
   private tick = (now: number) => {
     this.frame = 0; const drag = this.drag; if (!drag?.active) return;
     const elapsed = Math.min(32, now - this.last); this.last = now;
     const box = this.scroller.getBoundingClientRect();
-    const top = Math.max(box.top, 0); const bottom = Math.min(box.bottom, innerHeight);
+    const top = Math.max(box.top, drag.inset); const bottom = Math.min(box.bottom, innerHeight);
     const speed = drag.y < top + edge ? -Math.min(1, (top + edge - drag.y) / edge) : drag.y > bottom - edge ? Math.min(1, (drag.y - bottom + edge) / edge) : 0;
     if (speed) {
       const before = this.scroller.scrollTop; this.scroller.scrollTop += speed * elapsed * .6;
-      if (this.scroller.scrollTop === before && (drag.y < edge || drag.y > innerHeight - edge)) window.scrollBy({ top: speed * elapsed * .6, behavior: 'instant' });
+      if (this.scroller.scrollTop === before && (drag.y < drag.inset + edge || drag.y > innerHeight - edge)) window.scrollBy({ top: speed * elapsed * .6, behavior: 'instant' });
       this.position(drag);
     }
     this.frame = requestAnimationFrame(this.tick);

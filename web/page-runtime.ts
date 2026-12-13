@@ -77,8 +77,6 @@ let trackNotices: string[] = [];
 let searchOpen = false;
 /** History entries added since the sheet opened, so Done can return to the page in one step. */
 let sheetDepth = 0;
-/** Playlist length when the sheet opened: Done shows the songs added since. */
-let openedWith = 0;
 const batchSize = 50;
 let visibleRows = batchSize;
 let releaseBatch: (() => void) | undefined;
@@ -114,7 +112,6 @@ function openSearch(focus = true) {
   if (!searchOpen && browseHistory) {
     browseHistory.remember(); // The page as it was, with its scroll position, for Back and Done.
     resetBrowse();
-    openedWith = library.view?.upcoming.length ?? 0;
     setSearchOpen(true); sheetDepth = 1;
     render(); window.scrollTo({ top: 0, behavior: 'instant' });
     browseHistory.push();
@@ -130,15 +127,10 @@ function closeSearch() {
   resetBrowse();
   setSearchOpen(false); render(); searchClosed();
 }
+/** Back at the page where search was opened, so the next pick stays in view. Songs added while searching
+ * join the end of the list, further down the page. */
 function searchClosed() {
   browseHistory?.discardForward();
-  // Show the songs added while searching: they join the end of the upcoming list.
-  const body = document.getElementById('music-list-body');
-  const last = body?.querySelector('ol.saved-tracks > li:last-child');
-  if (body && last && (library.view?.upcoming.length ?? 0) > openedWith) {
-    const below = last.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
-    if (below > 0) body.scrollTop += below;
-  }
   restoringFocus = true; document.getElementById('music-search-open')?.focus({ preventScroll: true }); restoringFocus = false;
 }
 let stream: { close(): void } | undefined;
@@ -234,7 +226,6 @@ listeningOrder.setManagement(page === 'host' ? {
 } : undefined);
 const pageContent = el('div', undefined, 'app-content'); pageContent.id = 'main-content'; pageContent.tabIndex = -1;
 root.replaceChildren(pageContent);
-if (page === 'participant') root.append(music.bar.element);
 /** The tab title says when it is your turn, also from another app's tab switcher. */
 function updateTitle() {
   const title = `${page === 'participant' && view?.me && view.myTurn ? '● Your turn · ' : ''}${pageTitles[page]} · ${productName}`;
@@ -301,9 +292,7 @@ function keepMusicFocusVisible() {
   // Phone search sheet: its sticky field and Done cover the top; they are never scrolled for.
   const sheetBar = searchOpen && stackedLayout() ? root.querySelector<HTMLElement>('.search-sheet-bar') : null;
   if (sheetBar && focused.closest('.search-sheet-bar')) return;
-  // Phones: the playlist bar covers the top of the screen while browsing results.
-  const bar = !sheetBar && stackedLayout() && focused.closest('.catalogue-panel') && !music.bar.element.hidden ? music.bar.element : undefined;
-  const obstruction = sheetBar ? sheetBar.getBoundingClientRect().bottom + 8 : bar ? Math.max(headerBottom, bar.getBoundingClientRect().bottom + 12) : headerBottom;
+  const obstruction = sheetBar ? sheetBar.getBoundingClientRect().bottom + 8 : headerBottom;
   const rect = focused.getBoundingClientRect();
   if (rect.top < obstruction) window.scrollBy({ top: rect.top - obstruction, behavior: 'instant' });
 }
@@ -358,9 +347,7 @@ function showCatalogueStart() {
   const results = root.querySelector<HTMLElement>('.catalogue-results');
   if (!results) return;
   const header = appHeader.element;
-  let top = getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().bottom + 12 : 12;
-  // Phones: leave room for the playlist bar, which appears once the list scrolls away.
-  if (stackedLayout()) top = Math.max(top, 76);
+  const top = getComputedStyle(header).position === 'sticky' ? header.getBoundingClientRect().bottom + 12 : 12;
   const start = results.getBoundingClientRect();
   const first = (results.querySelector('.track-row') ?? results).getBoundingClientRect();
   const height = Math.min(innerHeight, window.visualViewport?.height ?? innerHeight);
@@ -634,7 +621,7 @@ function participant() {
   // Desktop lays these wrappers out as if absent (display:contents) and hides Done and the toast.
   const done = v.get('sheet-done', () => { const node = el('button', 'Done', 'search-sheet-done'); node.type = 'button'; node.onclick = () => closeSearch(); return node; });
   const sheetTop = v.el('sheet-top', 'div', undefined, 'search-sheet-top'); children(sheetTop, form, done);
-  const sheetBar = v.el('sheet-bar', 'div', undefined, 'search-sheet-bar'); children(sheetBar, sheetTop, music.bar.toast);
+  const sheetBar = v.el('sheet-bar', 'div', undefined, 'search-sheet-bar'); children(sheetBar, sheetTop, music.toast);
   form.onsubmit = event => {
     event.preventDefault(); if (submit.disabled) return;
     const query = input.value.trim();
@@ -977,7 +964,7 @@ return () => {
   listeningOrder.setDisplayInvitation();
   realtime = false; player.cancel(); catalogue.cancel(); resetCatalogueTask();
   stream?.close(); stream = undefined; library.stop(); music.stopUploads(); releaseEvents();
-  playback?.clear(); publicRoom?.destroy(); music.bar.destroy(); browseHistory?.destroy();
+  playback?.clear(); publicRoom?.destroy(); browseHistory?.destroy();
   turnAnnouncement.remove(); searchAnnouncement.remove(); delete document.body.dataset.musicSearch;
   root.replaceChildren();
 };

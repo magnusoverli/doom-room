@@ -53,7 +53,7 @@
   @media(max-width:1099px) {
     #music-collection .saved-track .result-identity strong { font-size:1.125rem; }
     #music-collection { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--radius-panel); background:var(--panel); }
-    /* An ordinary card above the search (the playlist bar summarises it while browsing below). */
+    /* An ordinary card in the page. Search opens as a sheet in its place. */
     #music-collection > .preparation-list { position:relative; top:auto; z-index:auto; width:100%; padding:6px 14px 12px; border:0; border-bottom:1px solid var(--line); border-radius:13px 13px 0 0; background:var(--panel); box-shadow:none; max-height:none; overflow:visible; }
     /* Title and actions share one centred row. Only an attention message adds a second row, so empty
        metadata never offsets the title. Retry remains in the list below. */
@@ -72,8 +72,8 @@
     #music-collection .list-save-status { display:none; }
     /* The header's rule replaces the first song's top border. */
     #music-collection ol.saved-tracks > .saved-track:first-child { border-top:0; }
-    /* About four rows, including history. */
-    #music-collection .list-body { display:block; height:auto; min-height:0; max-height:min(15rem,38dvh); margin:0; padding:0 4px 0 0; overflow-y:auto; scrollbar-width:thin; }
+    /* The page scrolls the list: every song and the history sit in the page, with no scroller of their own. */
+    #music-collection .list-body { display:block; height:auto; min-height:0; max-height:none; margin:0; padding:0; overflow:visible; }
     #music-collection .list-empty { display:flex; align-items:center; height:auto; margin:0; padding:.5rem 0; font-size:.875rem; }
     #music-collection .saved-tracks { margin:0; padding:0; }
     #music-collection .saved-track { display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center; gap:8px; min-width:0; min-height:56px; padding:6px 0; border-top:1px solid var(--line); }
@@ -88,9 +88,8 @@
     #music-collection .saved-track p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.75rem; line-height:18px; }
     #music-collection .saved-next-label,#music-collection .saved-source { display:none; }
     #music-collection .saved-actions { grid-column:3; justify-content:flex-end; gap:4px; margin:0; }
-    /* Upcoming rows use the scroller's 4px right inset. Let their actions consume half the 8px grid
-       gutter and keep just 2px between the full 44px touch targets, giving the song copy 10px more. */
-    #music-collection .list-body > ol.saved-tracks { margin-right:-4px; }
+    /* Upcoming rows' actions consume half the 8px grid gutter and keep just 2px between the full 44px
+       touch targets, giving the song copy 6px more. */
     #music-collection .list-body > ol.saved-tracks > .saved-track > .saved-actions { flex-wrap:nowrap; gap:2px; margin-left:-4px; }
     #music-collection .saved-unavailable { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.75rem; line-height:18px; margin:0; }
     #music-collection .list-tools { display:block; }
@@ -98,14 +97,12 @@
     /* Previously played and Removed: collapsed rows that open in place. */
     #music-collection .list-history-section { margin-top:0; }
     #music-collection .list-history-section > summary { padding-block:12px; }
-    #music-collection .list-history-empty { margin:0 0 12px; }
 
     #music-collection > .catalogue-panel { width:100%; padding:14px; border:0; border-radius:0 0 13px 13px; background:transparent; }
     #music-collection .catalogue-title { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
     #music-collection .catalogue-toolbar { margin:0; }
     /* Room for the search sheet's sticky field above focused results. */
     #music-collection .catalogue-results :is(button,.browse-row) { scroll-margin-top:112px; }
-    body[data-short-viewport='true'] #music-collection .list-body { max-height:min(9rem,30dvh); }
 
     /* Closed: the card is the playlist alone. The field under its title opens search. */
     body:not([data-music-search='open']) #music-collection > .catalogue-panel { display:none; }
@@ -118,7 +115,7 @@
     #music-collection .search-icon { width:1.125rem; height:1.125rem; flex:none; }
 
     /* Open: search is the page. The header, player and playlist step aside until Done or Back. */
-    body[data-music-search='open'] :is(.app-header,#participant-player,.pin-enrollment,.mobile-list-bar,#music-collection > .preparation-list) { display:none; }
+    body[data-music-search='open'] :is(.app-header,#participant-player,.pin-enrollment,#music-collection > .preparation-list) { display:none; }
     body[data-music-search='open'] .participant-page { padding-top:0; }
     body[data-music-search='open'] #music-collection { border:0; border-radius:0; background:transparent; }
     body[data-music-search='open'] #music-collection > .catalogue-panel { display:flex; flex-direction:column; padding:0; }

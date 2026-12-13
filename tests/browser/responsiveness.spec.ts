@@ -53,8 +53,8 @@ test('large lists keep search/result/row nodes, and history opens from a collaps
     await expect(page.locator('.saved-tracks[aria-label="Your prepared tracks"] > li')).toHaveCount(199);
     expect(await page.evaluate(() => (window as unknown as { retained: Element[] }).retained.every(node => node.isConnected))).toBe(true);
     expect(await page.evaluate(() => (window as unknown as { detachedRow: boolean }).detachedRow)).toBe(false);
-    // Both categories are listed even when empty, collapsed until opened.
-    await expect(page.locator('#list-history summary')).toHaveText(['Previously played · 0', 'Removed · 800']);
+    // Only a category with songs is listed, collapsed until opened.
+    await expect(page.locator('#list-history summary')).toHaveText(['Removed · 800']);
     await expect(page.locator('#list-history .saved-track').first()).toBeHidden();
     await page.locator('#list-history summary', { hasText: 'Removed' }).click();
     await expect(page.locator('#list-history .saved-track')).toHaveCount(50);

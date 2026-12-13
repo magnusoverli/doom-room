@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- On phones, the playlist now scrolls with the page instead of inside a small box, so you see more of it at once. Closing search returns to where you were, with your next pick still in view.
+- **Previously played** and **Removed** appear once they have songs, instead of as empty sections.
+
 ## [2.1.19] — 2026-12-13
 
 - Fix duplicate album and single listings across music services when both releases share a title.

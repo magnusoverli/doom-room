@@ -5,7 +5,6 @@ import { artwork } from './media';
 import { PreparationController } from './preparation-controller';
 import { UploadPanel } from './upload-panel';
 import { workspaceGrid, slot } from './page-layout';
-import { ListBar } from './list-bar';
 import { ListDrag } from './list-drag';
 import { ListImport } from './list-import';
 import { ClearList } from './clear-list';
@@ -42,8 +41,9 @@ export class PreparationPanel {
   private disclosures = new Map<string, HTMLDetailsElement>();
   private collection?: HTMLElement;
   private albumAdd?: { button: HTMLButtonElement; album: CatalogueAlbum; tracks: CatalogueTrack[]; online: boolean };
-  /** Phones: the playlist's one-line summary while browsing below it. */
-  readonly bar = new ListBar(() => this.focusList());
+  /** Phones: search covers the playlist, so the sheet shows a notice only while a save needs attention (Retry
+   * is in the list, after Done). Successful additions are acknowledged inside their buttons. */
+  readonly toast = el('p', undefined, 'search-sheet-toast');
   /** Imports a list shared from SuShe Online, through Music Assistant. */
   private importer: ListImport;
   /** Empties the playlist and its history after a confirmation, to start from scratch. */
@@ -51,7 +51,7 @@ export class PreparationPanel {
   /** Swaps a song in place, from its album or a new upload. */
   private replacer: ReplaceTrack;
   constructor(private library: PreparationController, private options: Options) {
-    this.feedback.setAttribute('role', 'status'); this.feedback.setAttribute('aria-live', 'polite');
+    this.feedback.setAttribute('role', 'status'); this.feedback.setAttribute('aria-live', 'polite'); this.toast.hidden = true;
     this.importer = new ListImport({ search: query => options.search(query), changed: () => this.refresh() });
     this.clearer = new ClearList(library, () => { this.feedback.textContent = 'Your playlist and its history were cleared.'; this.focusList(); });
     this.replacer = new ReplaceTrack(library, (from, to) => { this.feedback.textContent = `Replaced ${from} with ${to}.`; }, () => Boolean(options.getView()?.me));
@@ -201,7 +201,6 @@ export class PreparationPanel {
     if (this.list && key === this.listKey) return this.list;
     this.listKey = key;
     const list = this.list ??= slot(el('aside', undefined, 'panel preparation-list'), 'list'); prop(list, 'id', 'music-list'); attr(list, 'aria-label', 'Your playlist');
-    this.bar.observe(list);
     list.classList.add('is-expanded'); prop(list, 'tabIndex', -1); attr(list, 'data-my-turn', String(Boolean(this.options.getView()?.myTurn)));
     const heading = v.el('heading', 'div', undefined, 'list-heading');
     // Phones show the shorter "Playlist" (music-collection.css); the region keeps its full name everywhere.
@@ -242,7 +241,8 @@ export class PreparationPanel {
     const actions = v.el('heading-actions', 'div', undefined, 'list-heading-actions');
     children(actions, canImport && importButton, clearable && clearButton);
     children(heading, summary, (canImport || clearable) && actions);
-    this.bar.update(count, snapshot?.upcoming[0]?.title, attention);
+    const notice = attention ? 'Your playlist needs attention. Retry it after Done.' : '';
+    text(this.toast, notice); prop(this.toast, 'hidden', !notice); this.toast.classList.toggle('needs-attention', attention);
     const status = v.el('status', 'p', library.loading ? 'Loading your private list…' : library.saving ? 'Saving…' : library.pending ? 'Save not confirmed. Your change is kept.' : !navigator.onLine ? 'Offline · saved list retained' : snapshot ? 'Private · Saved ✓' : 'Selections unavailable', 'list-save-status'); attr(status, 'role', 'status');
     const body = v.get('body', () => { const node = el('div', undefined, 'list-body'); node.id = 'music-list-body'; node.dataset.scrollKey = 'private-list'; return node; });
     // Phones only (music-collection.css): looks like a search field and opens the search sheet.
@@ -285,16 +285,13 @@ export class PreparationPanel {
     const tools = v.el('tools', 'div', undefined, 'list-tools'); const toolNodes: Node[] = [];
     const history = v.el('history', 'div', undefined, 'list-history'); prop(history, 'id', 'list-history');
     const historyNodes: Node[] = []; const historyIds = new Set<string>();
-    // Both categories are always listed, collapsed until opened (their open state survives re-renders).
+    // A category appears once it has songs, collapsed until opened (its open state survives re-renders).
     for (const kind of ['played', 'removed'] as const) {
       const entries = snapshot?.[kind] ?? [];
+      if (!entries.length) continue;
       const section = this.details(`history-${kind}`, `${kind === 'played' ? 'Previously played' : 'Removed'} · ${entries.length}`);
       section.classList.add('list-history-section'); historyNodes.push(section);
       const sectionNodes: Node[] = [section.querySelector('summary')!];
-      if (!entries.length) {
-        sectionNodes.push(v.el(`history-empty-${kind}`, 'p', kind === 'played' ? 'No songs played yet.' : 'No removed songs.', 'muted small list-history-empty'));
-        children(section, ...sectionNodes); continue;
-      }
       const rows = v.el(`history-${kind}`, 'ul', undefined, 'saved-tracks'); const historyEntries: Node[] = [];
       const visible = entries.slice(0, this.historyLimits[kind]);
       for (const entry of visible) {
@@ -321,8 +318,8 @@ export class PreparationPanel {
     }
     children(history, ...historyNodes);
     for (const id of this.historyRows.keys()) if (!historyIds.has(id)) this.historyRows.delete(id);
-    if (snapshot) toolNodes.push(history);
-    // History scrolls with the list inside its own area, so it never grows the card.
+    if (historyNodes.length) toolNodes.push(history);
+    // History follows the upcoming songs in the list body.
     children(tools, ...toolNodes); if (toolNodes.length) bodyNodes.push(tools);
     children(body, ...bodyNodes); listNodes.push(body); children(list, ...listNodes);
     for (const id of this.rows.keys()) if (!snapshot?.upcoming.some(entry => entry.id === id)) this.rows.delete(id);

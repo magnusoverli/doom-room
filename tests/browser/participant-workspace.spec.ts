@@ -151,7 +151,8 @@ test('search and one private list share desktop/phone layouts, including long me
       await page.screenshot({ path: `test-results/participant-workspace-${width}x${height}-initial.png` });
       if (width! < 1100) {
         await expect(page.getByRole('button', { name: /^(Open|Close) list$/ })).toHaveCount(0);
-        expect(await page.locator('.list-body').evaluate(node => getComputedStyle(node).overflowY)).toBe('auto');
+        // The page scrolls the playlist: it has no scroller of its own.
+        expect(await page.locator('.list-body').evaluate(node => getComputedStyle(node).overflowY)).toBe('visible');
         await expect(page.getByRole('searchbox', { name: 'Search catalogue' })).toBeVisible();
       }
       // Keyboard focus must not be obscured by either sticky surface.
@@ -169,14 +170,15 @@ test('search and one private list share desktop/phone layouts, including long me
   } finally { await r.close(); }
 });
 
-test('owner and room updates preserve search/caret, expanded list scroll, and the shared header', async ({ browser, page: host, isolatedApp }) => {
+test('owner and room updates preserve search/caret, page scroll, and the shared header', async ({ browser, page: host, isolatedApp }) => {
   const r = await workspace(browser, host, isolatedApp.origin, isolatedApp); const page = r.page;
   try {
     await page.setViewportSize({ width: 390, height: 844 });
-    // With search closed, a list change keeps the page and the list's own scroll position.
-    await page.locator('.list-body').evaluate(node => { node.scrollTop = 260; });
+    // With search closed, a list change keeps the page's scroll position.
+    await page.evaluate(() => window.scrollTo({ top: 260, behavior: 'instant' }));
     await page.locator('header').evaluate(node => { (node as HTMLElement).dataset.sameNode = 'yes'; });
     const before = await page.evaluate(() => ({ y: scrollY, list: document.querySelector('.list-body')!.scrollTop }));
+    expect(before.y).toBe(260);
     const saved = await (await page.request.get('/api/participant/preparations/state')).json();
     const track = await catalogueTrack(r.context.request, isolatedApp.origin);
     expect((await r.request('/add', { trackId: track.id, operation: { id: randomUUID(), issuedAt: Date.now(), revision: saved.revision } })).ok()).toBe(true);
