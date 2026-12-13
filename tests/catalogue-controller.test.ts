@@ -35,6 +35,16 @@ test('turn and speaker changes retain browsing, while lifecycle cancellation dis
   assert.equal(await cancelled, undefined);
 });
 
+test('leaving search cancels both a current listing and an unclaimed pointer-down request', async () => {
+  const f = fixture();
+  const pending = f.controller.browse('albums', 'artist');
+  f.controller.prepare('tracks', 'album');
+  f.controller.cancel();
+  assert.deepEqual(f.calls.map(call => call.signal?.aborted), [true, true]);
+  f.calls[0]!.resolve({ albums: [] }); f.calls[1]!.reject(new Error('Aborted'));
+  assert.equal(await pending, undefined);
+});
+
 test('starting a new browse aborts the old request and ignores its late failure', async () => {
   const f = fixture(); const old = f.controller.searchArtists('old'); const current = f.controller.browse('artists', 'new');
   assert.equal(f.calls[0]!.signal?.aborted, true); assert.equal(f.calls[1]!.signal?.aborted, false);

@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
+## [2.1.14] — 2026-12-13
+
+- Find older albums missing from an artist’s catalogue by combining the artist listing with verified album search results. Regular remasters stay in **Albums**, while deluxe editions and box sets appear under **Special editions**.
+- Show standard albums first when available. Filter an artist’s releases by type or special edition, or choose **All releases** to see everything.
+- Show albums and tracks in batches of 50 as you scroll, without fetching them again. Back restores your place, and editing a search cancels pending catalogue requests.
+- Request up to 30 artist matches in a single search and check all grouped sources for albums and tracks. Large album and track lists can now exceed the previous 500-item and 2 MiB response limits.
 - Start with an empty search each time you open it on a phone. **×** clears both the query and results. Going back from an album or artist restores your place in the previous list.
+
+No data migration or manual setup is required.
 
 ## [2.1.13] — 2026-12-13
 

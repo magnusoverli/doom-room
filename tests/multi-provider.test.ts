@@ -54,6 +54,7 @@ function fixture() {
   let pending = 0; let maxPending = 0;
   const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE-TOKEN', 8000, { async read(_path, command, args = {}) {
     const data = args as Record<string, unknown>; calls.push({ command, args: data });
+    if (command === 'music/search' && (data.media_types as string[])[0] === 'album') return { albums: [] };
     if (command === 'music/search') return (data.media_types as string[])[0] === 'artist'
       ? { artists: sources.map(artist) } : { tracks: sources.map(track) };
     if (command === 'music/item_by_uri') return current;
@@ -76,6 +77,7 @@ test('recent listings are shared, an exact artist match loads its albums ahead, 
   const calls: string[] = []; const image = { proxy_id: 'a'.repeat(64) };
   const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE', 8000, { async read(_path, command, args = {}) {
     calls.push(command!); await new Promise(resolve => setImmediate(resolve));
+    if (command === 'music/search' && (args as { media_types: string[] }).media_types[0] === 'album') return { albums: [] };
     if (command === 'music/search') return (args as { media_types: string[] }).media_types[0] === 'artist'
       ? { artists: [{ ...artist('spotify'), image }] } : { tracks: [{ ...track('spotify'), image }] };
     if (command === 'music/artists/artist_albums') return [{ ...album('spotify'), image }];
@@ -87,12 +89,64 @@ test('recent listings are shared, an exact artist match loads its albums ahead, 
   const albums = await client.albums(found.id);
   assert.equal(albums.items[0]!.name, 'Black album'); assert.equal(count('music/artists/artist_albums'), 1, 'The tap shares the prefetched read.');
   assert.equal((await client.artists('metallica')).items[0]!.id, found.id);
-  assert.equal(count('music/search'), 1, 'A repeated query reuses the recent listing.');
+  assert.equal(count('music/search'), 2, 'One artist search and one shared album search.');
   await client.artists('Metal'); await new Promise(resolve => setImmediate(resolve));
   assert.equal(count('music/artists/artist_albums'), 1, 'A partial name match does not prefetch.');
   const searches = count('music/search');
   await playbackResolution(() => client.search('Enter Sandman')); await playbackResolution(() => client.search('Enter Sandman'));
   assert.equal(count('music/search'), searches + 2, 'Playback resolution always reads fresh availability.');
+});
+
+test('album search runs alongside the artist listing and adds only verified, distinct releases', async () => {
+  const image = { proxy_id: 'a'.repeat(64) };
+  const selected = { ...artist('tidal'), image };
+  const release = (name: string, credit: object, year: number) => ({
+    item_id: name, provider: 'tidal', name, year, album_type: 'album', artists: [credit], image,
+  });
+  const listed = release('72 Seasons', selected, 2023);
+  const searches: unknown[] = [];
+  let finish!: (items: unknown[]) => void;
+  const listing = new Promise<unknown[]>(resolve => { finish = resolve; });
+  const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE', 8000, { async read(_path, command, args = {}) {
+    if (command === 'music/artists/artist_albums') return listing;
+    if (command === 'music/albums/album_tracks') return [track('tidal')];
+    if ((args as { media_types: string[] }).media_types[0] === 'artist') return { artists: [selected] };
+    searches.push(args);
+    return { albums: [
+      listed, { ...release('Metallica', { name: selected.name, item_id: selected.item_id, provider: 'tidal' }, 1991), version: 'Remastered 2021' },
+      release('Master Of Puppets', artist('spotify'), 1986),
+      release('Mapped', { name: selected.name, provider_mappings: selected.provider_mappings }, 1985),
+      release('Name only', { name: selected.name }, 2000),
+      release('Different artist', { name: selected.name, provider: 'tidal', item_id: 'different' }, 2001),
+      release('Conflicting ID', { ...selected, external_ids: [['musicbrainz_artistid', other]] }, 2002),
+    ] };
+  } });
+  const id = (await client.artists('metal')).items[0]!.id;
+  const pending = client.albums(id);
+  assert.deepEqual(searches, [{ search_query: 'Metallica', media_types: ['album'], limit: 30 }]);
+  finish([listed]);
+  const page = await pending;
+  assert.equal(page.notices, undefined);
+  assert.deepEqual(page.items.map(item => item.name), ['72 Seasons', 'Metallica', 'Master Of Puppets', 'Mapped']);
+  assert.equal((await client.tracks(page.items[1]!.id)).items[0]!.title, 'Enter Sandman');
+  assert.deepEqual(await client.albums(id), page);
+  assert.equal(searches.length, 1);
+});
+
+test('either album lookup can fail independently without losing usable releases', async () => {
+  for (const fails of ['search', 'listing']) {
+    const selected = { ...artist('tidal'), image: { proxy_id: 'a'.repeat(64) } };
+    const release = { ...album('tidal'), artists: [selected], image: selected.image };
+    const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE', 8000, { async read(_path, command, args = {}) {
+      if ((args as { media_types?: string[] }).media_types?.[0] === 'artist') return { artists: [selected] };
+      const search = command === 'music/search';
+      if (search === (fails === 'search')) throw new Error('PRIVATE failure');
+      return search ? { albums: [release] } : [release];
+    } });
+    const page = await client.albums((await client.artists('metal')).items[0]!.id);
+    assert.deepEqual(page.items.map(item => item.name), ['Black album']);
+    assert.ok(page.notices?.length); assert.ok(!page.notices.join().includes('PRIVATE'));
+  }
 });
 
 test('cancelling grouped browsing stops both workers before they start more sources', async t => {
@@ -168,21 +222,23 @@ test('grouped artist and release browse unions all known catalogues including pr
   const tracks = await f.client.tracks(release.id); assert.equal(tracks.items.length, 1); assert.equal(tracks.items[0]!.sources!.length, 2);
   const tidal = group.sources!.find(s => s.provider === 'tidal')!;
   f.calls.length = 0; const exact = await f.client.albums(tidal.id);
-  assert.equal(exact.items.length, 2); assert.equal(f.calls.length, 1); assert.equal(f.calls[0]!.args.provider_instance_id_or_domain, 'tidal');
+  assert.equal(exact.items.length, 2); assert.equal(f.calls.length, 2); assert.equal(f.calls[0]!.args.provider_instance_id_or_domain, 'tidal');
+  assert.deepEqual(f.calls[1]!.args.media_types, ['album']);
   assert.ok(f.calls.every(call => !call.command?.startsWith('player')));
 });
 
-test('grouped browse exposes partial/empty failures, fails full failure and bounds concurrency/fanout without silent omissions', async () => {
+test('grouped browse checks all sources with bounded concurrency and reports partial and full failures', async () => {
   const f = fixture(); f.sources(Array.from({ length: 10 }, (_, i) => `provider${i}`));
   const group = (await f.client.artists('Metallica')).items[0]!;
   f.fail(['provider0']); f.empty();
   const page = await f.client.albums(group.id);
-  assert.deepEqual(page.items, []); assert.equal(page.notices!.length, 2);
-  assert.match(page.notices!.join(' '), /incomplete/); assert.match(page.notices!.join(' '), /first 8/);
-  assert.equal(f.calls.filter(call => call.command === 'music/artists/artist_albums').length, 8); assert.equal(f.maxPending, 2);
+  assert.deepEqual(page.items, []); assert.equal(page.notices!.length, 1);
+  assert.match(page.notices!.join(' '), /incomplete/);
+  assert.equal(f.calls.filter(call => call.command === 'music/artists/artist_albums').length, 10); assert.equal(f.maxPending, 2);
   f.fail(Array.from({ length: 10 }, (_, i) => `provider${i}`));
   await assert.rejects(f.client.albums(group.id), error => error instanceof AppError && error.status === 502 && !error.message.includes('PRIVATE'));
-  f.fail([]); f.calls.length = 0; await f.client.albums(group.sources![9]!.id); assert.equal(f.calls.length, 1);
+  f.fail([]); f.calls.length = 0; await f.client.albums(group.sources![9]!.id);
+  assert.equal(f.calls.filter(call => call.command === 'music/artists/artist_albums').length, 1);
 });
 
 test('verified recording groups resolve available equivalents without a provider choice; distinct recordings still fail', async () => {
@@ -406,6 +462,7 @@ test('duplicate Korn release rows browse all retained provider products without 
   });
   const client = new MusicAssistantClient('http://localhost:8095', 'token', 8000, { async read(_path, command, args = {}) {
     const data = args as Record<string, unknown>; calls.push({ command, args: data });
+    if (command === 'music/search' && (data.media_types as string[])[0] === 'album') return { albums: [] };
     if (command === 'music/search') return { artists: ['spotify', 'tidal'].map(provider => ({ ...artist(provider), name: 'Korn', image: { type: 'thumb', proxy_id: 'b'.repeat(64) } })) };
     const provider = data.provider_instance_id_or_domain as string;
     if (command === 'music/artists/artist_albums') return [
@@ -418,7 +475,8 @@ test('duplicate Korn release rows browse all retained provider products without 
   } });
   const chosen = (await client.artists('Korn')).items[0]!; const releases = (await client.albums(chosen.id)).items;
   assert.deepEqual(releases.map(row => [row.name, row.sources?.length]), [['Reward the Scars', 2], ['Requiem Mass', 3]]);
-  assert.deepEqual(calls.map(call => call.command), ['music/search', 'music/artists/artist_albums', 'music/artists/artist_albums']);
+  assert.deepEqual(calls.map(call => call.command), ['music/search', 'music/artists/artist_albums', 'music/artists/artist_albums', 'music/search']);
+  assert.deepEqual(calls.at(-1)!.args.media_types, ['album']);
   await client.tracks(releases[1]!.id);
   assert.deepEqual(calls.filter(call => call.command === 'music/albums/album_tracks').map(call => call.args.item_id).sort(),
     ['spotify-mass', 'tidal-mass', 'tidal-mass-other']);
@@ -430,7 +488,7 @@ test('ID-less same-name artists merge and browse both providers without corrobor
     assert.equal(sameCatalogueItem('artist', artists[0]!, artists[1]!), false);
     const calls: string[] = [];
     const client = new MusicAssistantClient('http://localhost:8095', 'token', 8000, { async read(_path, command) {
-      calls.push(command!); return command === 'music/search' ? { artists } : [];
+      calls.push(command!); return command === 'music/search' ? { artists, albums: [] } : [];
     } }, { cacheListings: false }); // Grouping must not depend on any album read, background or not.
     const page = await client.artists(name); assert.equal(page.items.length, 1);
     assert.equal(page.notices, undefined);
@@ -440,7 +498,7 @@ test('ID-less same-name artists merge and browse both providers without corrobor
     assert.equal(group.sources?.length, 2);
     const before = calls.length;
     assert.deepEqual((await client.albums(group.id)).items, []);
-    assert.equal(calls.length, before + 2);
+    assert.deepEqual(calls.slice(before), ['music/artists/artist_albums', 'music/artists/artist_albums', 'music/search']);
     assert.ok(!JSON.stringify(group).includes('private-instance'));
   }
 });

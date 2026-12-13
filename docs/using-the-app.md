@@ -90,6 +90,10 @@ Tap **›** to open an artist or album. Use **‹** or Back to return to your pr
 
 **Done** or Back from the artist results closes search and returns to the playlist showing the songs you added. The next search opens empty.
 
+Artist search shows up to 30 matches. Longer album and track lists show the first 50 rows immediately and reveal more as you scroll. **Show more** also opens the next batch. The count and **Add album** apply to the full list.
+
+When an artist has several release types, **Release type** shows standard albums first if available. Regular remasters stay in **Albums**. Deluxe editions, expanded editions and box sets appear under **Special editions**. Switch to singles, EPs, live albums, compilations, soundtracks or **All releases**. Releases without a known type appear under **Unclassified** in mixed lists. Back from a release restores the filter and your place in the list.
+
 See [private lists](private-lists.md) and [uploaded audio](uploaded-audio.md). Finding and playing music needs a Music Assistant connection: until the host connects one in **Settings**, search is unavailable and says so. Songs saved from the demo catalogue of earlier versions stay in lists as unavailable entries you can remove or replace.
 
 ## Play a turn

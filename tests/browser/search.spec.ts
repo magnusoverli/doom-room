@@ -60,7 +60,8 @@ test('participant searches privately with empty/errors but cannot play until a s
     expect(requests.some(url => url.startsWith(isolatedApp.musicAssistantOrigin))).toBe(false);
     expect(requests.some(url => url.endsWith('/api/participant/search'))).toBe(false);
     const searches = isolatedApp.calls.filter(call => call.command === 'music/search').map(call => JSON.stringify(call.args.media_types));
-    expect(searches.length).toBeGreaterThan(0); expect(searches.every(types => types === '["artist"]')).toBe(true);
+    expect(searches).toContain('["artist"]'); expect(searches).toContain('["album"]');
+    expect(searches.every(types => types === '["artist"]' || types === '["album"]')).toBe(true);
     // The old song search is gone from the server too.
     expect((await alice.request.post('/api/participant/search', { headers: { Origin: isolatedApp.origin }, data: { turnId: 'x', query: 'fixture' } })).ok()).toBe(false);
     await alice.getByRole('searchbox', { name: 'Search catalogue' }).fill('empty'); await alice.getByRole('searchbox', { name: 'Search catalogue' }).press('Enter');

@@ -10,6 +10,7 @@ export { musicAssistantUrl, maToken, isAllowedAddress } from './lan-network.js';
 
 export type ArtworkData = { body: Buffer; contentType: string };
 export type ArtworkSize = 160 | 512 | 1024;
+export const listingCommands = new Set(['music/search', 'music/artists/artist_albums', 'music/albums/album_tracks']);
 type Path = '/info' | '/api-docs' | '/api' | `/imageproxy/${string}`;
 
 
@@ -85,10 +86,11 @@ export class MusicAssistantTransport {
           else fail(status >= 500 || status === 429 ? 'unavailable' : 'rejected', 502, 'Music Assistant did not accept the request. Check the connection in Settings and confirm version compatibility.');
           return;
         }
+        const maxBytes = (command && listingCommands.has(command) ? 32 : 2) * 1024 * 1024;
         const chunks: Buffer[] = []; let size = 0;
         response.on('data', (chunk: Buffer) => {
           size += chunk.length;
-            if (size > 2 * 1024 * 1024) { response.destroy(); fail('unsupported-response', 502, 'Music Assistant returned an oversized response.'); }
+          if (size > maxBytes) { response.destroy(); fail('unsupported-response', 502, 'Music Assistant returned an oversized response.'); }
           else chunks.push(chunk);
         });
         response.on('error', () => fail('connection', 502, 'Music Assistant connection was interrupted. Check the address and try again.'));

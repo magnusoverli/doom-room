@@ -28,17 +28,19 @@ export class CatalogueRow {
     const v = this.nodes;
     const shown = group;
     const track = shown as CatalogueTrack; const album = shown as CatalogueAlbum;
+    const type = album.releaseType;
+    const format = type && type !== 'album' ? (type === 'ep' ? 'EP' : type[0]!.toUpperCase() + type.slice(1)) : undefined;
     const row = v.get('row', () => { const node = document.createElement('div'); node.className = `track-row${kind === 'track' ? '' : ' browse-row'}`; return node; });
     const info = v.el('identity', 'div', undefined, 'result-identity'); const copy = v.el('copy', 'div');
     const content: Node[] = [v.el('name', 'strong', kind === 'track' ? track.title : album.name)];
     if (kind === 'track') content.push(v.el('artist', 'p', track.artist, 'result-artist'));
     if (kind !== 'artist') content.push(v.el('details', 'p', kind === 'album'
-      ? [album.artist, album.year, album.version].filter(Boolean).join(' · ')
+      ? [album.artist, album.year, format, album.version].filter(Boolean).join(' · ')
       : [track.album, track.version].filter(Boolean).join(' · '), kind === 'track' ? 'muted result-details result-full' : 'muted result-full'));
     // Phones browse inside one artist's album, so this line drops what the heading already says:
     // albums show year and edition, songs their version and length (music-collection.css swaps the lines).
     if (kind !== 'artist') content.push(v.el('meta', 'p', kind === 'album'
-      ? [album.year, album.version].filter(Boolean).join(' · ')
+      ? [album.year, format, album.version].filter(Boolean).join(' · ')
       : [track.version, length(track.duration)].filter(Boolean).join(' · '), 'muted result-meta'));
     if (kind === 'track' && !track.available) content.push(v.el('unavailable', 'p', 'Currently unavailable', 'muted small'));
     children(copy, ...content);

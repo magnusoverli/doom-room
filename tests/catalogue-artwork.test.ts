@@ -14,7 +14,7 @@ const album = (provider: string) => ({ item_id: 'album', provider, media_type: '
 test('artist results retain artist names and artwork without album subtitles or matching reads', async () => {
   const client = new MusicAssistantClient('http://localhost:8095', 'PRIVATE', 8000, { async read(_path, command, args = {}) {
     if (command === 'music/search') {
-      assert.deepEqual(args, { search_query: 'Metallica', media_types: ['artist'], limit: 20 });
+      assert.deepEqual(args, { search_query: 'Metallica', media_types: ['artist'], limit: 30 });
       return { artists: ['spotify', 'tidal'].map(provider => ({ ...artist(provider), external_ids: [], image })) };
     }
     throw new Error(`Unexpected catalogue read: ${command}`);
@@ -31,13 +31,14 @@ test('grouped artists and albums keep artwork from a later source without extra 
     if (command === 'music/search') return { artists: [artist('spotify'), { ...artist('tidal'), metadata: { images: [image] } }] };
     assert.equal(command, 'music/artists/artist_albums');
     const provider = (args as { provider_instance_id_or_domain: string }).provider_instance_id_or_domain;
-    return [{ ...album(provider), ...(provider === 'tidal' ? { image } : {}) }];
+    return [{ ...album(provider), ...(provider === 'tidal' ? { image, album_type: 'album' } : { album_type: 'unknown' }) }];
   } });
   const found = (await client.artists('Metallica')).items[0]!;
   assert.equal(found.artwork, `image:${imageId}`);
   assert.equal(found.sources![0]!.artwork, undefined, 'Keep exact source metadata separate.');
   const release = (await client.albums(found.id)).items[0]!;
   assert.equal(release.artwork, `image:${imageId}`);
+  assert.equal(release.releaseType, 'album');
 });
 
 test('library artwork survives replacement of inherited mappings by real provider rows', async () => {

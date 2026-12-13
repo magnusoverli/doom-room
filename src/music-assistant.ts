@@ -4,7 +4,7 @@ import { AppError, type CatalogueTrack, type CatalogueArtist, type CatalogueAlbu
 import { browseCatalogueItems, groupCatalogueItems, sameCatalogueItem, type IdentityMedia } from './catalogue-grouping.js';
 import { matchesReference, recordingEvidenceSchema, sameRecordingEvidence, type RecordingDescriptor, type RecordingReference } from './recording-identity.js';
 import type { SavedSelection } from './preparations.js';
-import { MusicAssistantTransport, type ArtworkData, type ArtworkSize } from './music-assistant-transport.js';
+import { MusicAssistantTransport, listingCommands, type ArtworkData, type ArtworkSize } from './music-assistant-transport.js';
 import { MusicAssistantEvents, type PlaybackEvent } from './music-assistant-events.js';
 import { verifiedPlaybackSchemas, supportsPlaybackSchema, supportsReadOnlySchema } from './music-assistant-policy.js';
 import { UpstreamError } from './upstream-error.js';
@@ -51,15 +51,22 @@ const searchTrackSchema = z.object({
 });
 const mediaSchema = z.object({ item_id: z.string().min(1).max(2048), provider: z.string().min(1).max(200),
   name: z.string().min(1).max(1000), uri: z.string().max(4096).nullable().optional(), version: z.string().max(500).default(''), artist_type: z.string().max(100).optional(), ...imageFields, ...identityFields });
-const albumSchema = mediaSchema.extend({ year: z.number().int().nullable().optional(), artists: searchTrackSchema.shape.artists, album_type: z.string().max(100).optional() });
-type MediaRef = { kind: 'artist' | 'album' | 'track'; itemId: string; provider: string; sourceLabel: string; uri: string; version: string; artwork?: string; artistArtwork?: string; available?: boolean; identity?: z.infer<typeof recordingEvidenceSchema> };
+const albumSchema = mediaSchema.extend({ year: z.number().int().nullable().optional(), artists: searchTrackSchema.shape.artists,
+  album_type: z.enum(['album', 'single', 'ep', 'live', 'compilation', 'soundtrack']).optional().catch(undefined) });
+type Album = z.infer<typeof albumSchema>;
+const searchedAlbum = albumSchema.extend({ artists: z.array(artistSchema.extend({
+  item_id: mediaSchema.shape.item_id.optional(), provider: mediaSchema.shape.provider.optional(),
+  provider_mappings: providerMappings,
+})).max(100) });
+type MediaRef = { kind: 'artist' | 'album' | 'track'; itemId: string; provider: string; sourceLabel: string; uri: string; version: string; artwork?: string; artistArtwork?: string; available?: boolean; identity?: z.infer<typeof recordingEvidenceSchema>; artist?: IdentityMedia };
 type BrowseGroup = { kind: MediaRef['kind']; sources: string[] };
 const referenceLifetime = 12 * 60 * 60_000;
 type Media = z.infer<typeof mediaSchema>;
-const maxVariants = 1000;
-const maxBrowseSources = 8;
+// Bound whole listings, including the expansion of library rows into concrete sources.
+const maxListingItems = 10_000;
+const maxListingVariants = 2 * maxListingItems;
+const artistSearchLimit = 30;
 /** Read-only listings shared briefly by everyone; new library additions appear within this time. */
-const listingCommands = new Set<string>(['music/search', 'music/artists/artist_albums', 'music/albums/album_tracks']);
 const listingLifetime = 5 * 60_000;
 const queueItemSchema = z.object({ queue_item_id: z.string(), media_item: z.union([searchTrackSchema,
   z.object({ media_type: z.enum(['radio', 'podcast_episode', 'audiobook', 'audio_source', 'sound_effect']) }).transform(() => null)]).nullable().optional(),
@@ -87,9 +94,9 @@ const volumePlayerSchema = z.object({ player_id: z.string(), available: z.boolea
 /** Music Assistant domain mapping. Network policy is owned by the transport. */
 export class MusicAssistantClient implements MusicAssistantReader {
   private events: MusicAssistantEvents;
-  private references = new BoundedCache<MediaRef>(5000);
-  /** Sized by member count: at most 5000 grouped references in 1000 groups. */
-  private groups = new BoundedCache<BrowseGroup>(1000, 5000);
+  // Keep a full artist → album → track path usable when navigating back.
+  private references = new BoundedCache<MediaRef>(3 * maxListingVariants);
+  private groups = new BoundedCache<BrowseGroup>(3 * maxListingItems, 3 * maxListingVariants);
   private imageCache = new BoundedCache<ArtworkData>(512, 20 * 1024 * 1024);
   private imageRequests = new Map<string, Promise<ArtworkData>>();
   /** Matches the transport's four artwork sockets, so a fetch's deadline starts when it is sent. */
@@ -182,6 +189,8 @@ export class MusicAssistantClient implements MusicAssistantReader {
     const previous = this.references.get(id);
     this.references.set(id, { kind, itemId: media.item_id, provider: media.provider, sourceLabel: this.sourceName(media), uri, version: media.version,
       artwork: this.image(media) ?? previous?.artwork, artistArtwork: artistArtwork ?? previous?.artistArtwork,
+      ...(kind === 'artist' ? { artist: { name: media.name, provider: media.provider, item_id: media.item_id, version: media.version,
+        external_ids: media.external_ids, provider_mappings: media.provider_mappings } } : {}),
       ...(kind === 'track' ? { identity: recordingEvidenceSchema.parse(media) } : {}) }, { expires: Date.now() + referenceLifetime });
     return id;
   }
@@ -259,7 +268,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
       }
     }));
   }
-  private async grouped<T extends Media, R extends { id: string; provider: string; artwork?: string; artistArtwork?: string }>(kind: MediaRef['kind'], items: T[], convert: (item: T) => R): Promise<R[]> {
+  private async grouped<T extends Media, R extends { id: string; provider: string; artwork?: string; artistArtwork?: string }>(kind: MediaRef['kind'], items: T[], convert: (item: T) => R, maxVariants = maxListingVariants): Promise<R[]> {
     let count = 0;
     const groups = kind === 'track' ? groupCatalogueItems(kind, items).map(items => ({ items, matchKind: 'identity' as const }))
       : browseCatalogueItems(kind, items);
@@ -298,14 +307,18 @@ export class MusicAssistantClient implements MusicAssistantReader {
     });
   }
   private async browseMany<T>(id: string, kind: 'artist' | 'album', load: (ref: MediaRef) => Promise<T[]>): Promise<CataloguePage<T>> {
-    const sources = this.browseSources(id, kind); const selected = sources.slice(0, maxBrowseSources);
+    const sources = this.browseSources(id, kind);
     const items: T[] = []; const failures: string[] = []; let succeeded = 0;
-    // At most two upstream requests at once, eight total; no retries or recursive matching.
-    const results: PromiseSettledResult<T[]>[] = []; let next = 0;
+    // Visit every source with at most two upstream requests at once.
+    const results: PromiseSettledResult<T[]>[] = []; let next = 0; let total = 0;
     await Promise.all([0, 1].map(async () => {
-      while (next < selected.length) {
+      while (next < sources.length && total <= maxListingItems) {
         const index = next++;
-        try { results[index] = { status: 'fulfilled', value: await load(selected[index]!) }; }
+        try {
+          const value = await load(sources[index]!);
+          total += value.length;
+          results[index] = { status: 'fulfilled', value };
+        }
         catch (reason) {
           results[index] = { status: 'rejected', reason };
           // Finish both workers before propagating the caller's cancellation/deadline.
@@ -314,17 +327,16 @@ export class MusicAssistantClient implements MusicAssistantReader {
       }
     }));
     remaining(Infinity);
+    if (total > maxListingItems) throw new AppError(502, 'Music Assistant returned an oversized catalogue listing.');
     // Preserve source/album order even when a later provider finishes first.
     for (let i = 0; i < results.length; i++) {
       const result = results[i]!;
       if (result.status === 'fulfilled') { succeeded++; items.push(...result.value); }
-      else failures.push(selected[i]!.sourceLabel);
+      else failures.push(sources[i]!.sourceLabel);
     }
-    if (!succeeded) throw new AppError(502, `None of the selected music sources could be loaded. ${sources.length > selected.length
-      ? `Only the first ${maxBrowseSources} sources were attempted; remaining sources were not checked. ` : ''}Try again or check Music Assistant.`);
+    if (!succeeded) throw new AppError(502, 'None of the selected music sources could be loaded. Try again or check Music Assistant.');
     const notices: string[] = [];
     if (failures.length) notices.push(`Could not load ${[...new Set(failures)].join(', ')} (${failures.length} source${failures.length === 1 ? '' : 's'}). Results are incomplete; try again later.`);
-    if (sources.length > selected.length) notices.push(`Only the first ${maxBrowseSources} sources were loaded.`);
     return { items, ...(notices.length ? { notices } : {}) };
   }
   private track(media: z.infer<typeof searchTrackSchema>): CatalogueTrack {
@@ -381,7 +393,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
       const result = z.object({ tracks: z.array(searchTrackSchema).max(500) }).parse(await this.read('/api', 'music/search', {
         search_query: query, media_types: ['track'], limit: options.limit ?? 20, ...(options.providers ? { providers: options.providers } : {}),
       }));
-      return this.grouped('track', result.tracks, track => this.track(track));
+      return this.grouped('track', result.tracks, track => this.track(track), 1000);
     });
   }
   /** Domains of the connected music services, such as "spotify" and "tidal". */
@@ -415,10 +427,10 @@ export class MusicAssistantClient implements MusicAssistantReader {
   }
   async artists(query: string): Promise<CataloguePage<CatalogueArtist>> {
     return this.compatible('Music Assistant returned an incompatible artist response.', async () => {
-      const result = z.object({ artists: z.array(mediaSchema).max(500) }).parse(await this.read('/api', 'music/search', {
-        search_query: query, media_types: ['artist'], limit: 20,
+      const { artists } = z.object({ artists: z.array(mediaSchema).max(maxListingItems) }).parse(await this.read('/api', 'music/search', {
+        search_query: query, media_types: ['artist'], limit: artistSearchLimit,
       }));
-      const items = await this.grouped('artist', result.artists, a => ({
+      const items = await this.grouped('artist', artists.slice(0, artistSearchLimit), a => ({
         id: this.remember('artist', a), name: this.redact(a.name), provider: this.sourceName(a), artwork: this.image(a),
       }));
       this.prefetchAlbums(query, items[0]);
@@ -432,23 +444,77 @@ export class MusicAssistantClient implements MusicAssistantReader {
     this.prefetching = true;
     void background(() => this.albums(top.id)).catch(() => {}).finally(() => { this.prefetching = false; });
   }
+  /** Artist listings can stop at 100 releases. Search once per artist, not once per source.
+   * A matching name alone is never enough to bring a search result into this catalogue. */
+  private async searchAlbums(artists: IdentityMedia[]): Promise<Album[]> {
+    const { albums } = z.object({ albums: z.array(z.unknown()).max(maxListingItems) }).parse(await this.read('/api', 'music/search', {
+      search_query: artists[0]!.name.trim(), media_types: ['album'], limit: 30,
+    }));
+    const verified: Album[] = [];
+    for (const raw of albums.slice(0, 30)) {
+      const parsed = searchedAlbum.safeParse(raw);
+      if (!parsed.success) continue;
+      const album = parsed.data;
+      if (album.artists.some(credit => artists.some(artist => sameCatalogueItem('artist', artist, {
+        ...credit, item_id: credit.item_id ?? '', provider: credit.provider ?? '', version: '',
+      })))) verified.push(album);
+    }
+    return verified;
+  }
+  private async artistReleases(artistId: string): Promise<CataloguePage<Album>> {
+    const artists = this.browseSources(artistId, 'artist').map(ref => ref.artist!);
+    const key = `releases:${artistId}`;
+    const cache = this.options.cacheListings !== false && requestPriority() !== 'playback';
+    const cached = cache && this.listings.get(key);
+    if (cached) return JSON.parse(cached);
+    const [listing, search] = await Promise.allSettled([
+      this.browseMany(artistId, 'artist', async ref => z.array(albumSchema).max(maxListingItems).parse(
+        await this.read('/api', 'music/artists/artist_albums', {
+          item_id: ref.itemId, provider_instance_id_or_domain: ref.provider,
+        }))),
+      this.searchAlbums(artists),
+    ]);
+    remaining(Infinity);
+    if (listing.status === 'rejected') {
+      if (search.status === 'rejected' || !search.value.length) throw listing.reason;
+      return { items: search.value, notices: ['The artist listing was unavailable. Showing verified album search results only.'] };
+    }
+    const page = listing.value;
+    if (search.status === 'rejected') {
+      (page.notices ??= []).push('Additional albums could not be checked. Results may be incomplete.');
+      return page;
+    }
+    // Prefer the direct listing for identical products. Cross-provider grouping follows below.
+    const product = (album: Album) => JSON.stringify([album.provider, album.item_id, album.version]);
+    const known = new Set(page.items.map(product));
+    for (const album of search.value) {
+      const id = product(album);
+      if (known.has(id)) continue;
+      if (page.items.length >= maxListingItems) {
+        (page.notices ??= []).push('This artist has more releases than can be displayed.');
+        break;
+      }
+      page.items.push(album); known.add(id);
+    }
+    // Cache unsealed rows, so every browse still refreshes the private source references.
+    if (cache && !page.notices) {
+      const text = JSON.stringify(page);
+      this.listings.set(key, text, { expires: Date.now() + listingLifetime, size: text.length });
+    }
+    return page;
+  }
   async albums(artistId: string): Promise<CataloguePage<CatalogueAlbum>> {
     return this.compatible('Music Assistant returned an incompatible album response.', async () => {
-      let possiblyLimited = false;
-      const page = await this.browseMany(artistId, 'artist', async ref => {
-        const items = z.array(albumSchema).max(500).parse(await this.read('/api', 'music/artists/artist_albums', {
-          item_id: ref.itemId, provider_instance_id_or_domain: ref.provider,
-        }));
-        possiblyLimited ||= items.length === 500; return items;
-      });
-      if (page.items.length > 2000) throw new AppError(502, 'Too many albums returned. Try a more specific search.');
-      if (possiblyLimited) (page.notices ??= []).push('Large catalogue: this listing may be limited by Music Assistant.');
+      const page = await this.artistReleases(artistId);
       const items: CatalogueAlbum[] = await this.grouped('album', page.items, a => ({ id: this.remember('album', a, this.image(a.artists[0])), name: this.redact(a.name),
         artist: this.redact(a.artists.map(x => x.name).join(', ')), provider: this.sourceName(a), version: this.redact(a.version), year: a.year ?? null,
-        artwork: this.image(a), artistArtwork: this.image(a.artists[0]) }));
+        releaseType: a.album_type, artwork: this.image(a), artistArtwork: this.image(a.artists[0]) }));
       // A merged release can have a year on only one provider copy. Unknown years
       // come last; equal years retain their stable catalogue order.
-      for (const item of items) item.year = [item, ...(item.sources ?? [])].find(source => source.year !== null && source.year > 0)?.year ?? null;
+      for (const item of items) {
+        item.year = [item, ...(item.sources ?? [])].find(source => source.year !== null && source.year > 0)?.year ?? null;
+        item.releaseType ??= item.sources?.find(source => source.releaseType)?.releaseType;
+      }
       items.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
       return { ...page, items };
     });
@@ -456,7 +522,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
   async tracks(albumId: string): Promise<CataloguePage<CatalogueTrack>> {
     return this.compatible('Music Assistant returned an incompatible album-track response.', async () => {
       const page = await this.browseMany(albumId, 'album', async ref => {
-        const result = z.array(searchTrackSchema).max(500).parse(await this.read('/api', 'music/albums/album_tracks', {
+        const result = z.array(searchTrackSchema).max(maxListingItems).parse(await this.read('/api', 'music/albums/album_tracks', {
         item_id: ref.itemId, provider_instance_id_or_domain: ref.provider, in_library_only: false,
         }));
         return result.map(t => {
@@ -465,7 +531,6 @@ export class MusicAssistantClient implements MusicAssistantReader {
           return t;
         });
       });
-      if (page.items.length > 2000) throw new AppError(502, 'Too many tracks returned. Try a more specific search.');
       return { ...page, items: await this.grouped('track', page.items, t => this.track(t)) }; // First source order, including discs; unmatched tracks follow.
     });
   }
@@ -473,7 +538,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
    * example from a shared album link). Fails when that service isn't connected in Music Assistant. */
   async serviceAlbumTracks(provider: string, itemId: string): Promise<CatalogueTrack[]> {
     return this.compatible('Music Assistant returned an incompatible album-track response.', async () => {
-      const result = z.array(searchTrackSchema).max(500).parse(await this.read('/api', 'music/albums/album_tracks', {
+      const result = z.array(searchTrackSchema).max(maxListingItems).parse(await this.read('/api', 'music/albums/album_tracks', {
         item_id: itemId, provider_instance_id_or_domain: provider, in_library_only: false,
       }));
       return result.map(track => this.track(track));

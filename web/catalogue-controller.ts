@@ -14,7 +14,7 @@ export class CatalogueController {
   private early?: Early;
   constructor(private getView: () => View | undefined, private request = requestJson) {}
 
-  cancel() { this.epoch++; this.pending?.abort(); this.pending = undefined; }
+  cancel() { this.epoch++; this.pending?.abort(); this.pending = undefined; this.unprepare(); }
 
   /** One current catalogue task: a newer one aborts it, and its result never crosses a catalogue or membership change. */
   private async task<T>(work: (signal: AbortSignal) => Promise<T>, pending = new AbortController()): Promise<T | undefined> {

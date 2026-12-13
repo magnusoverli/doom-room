@@ -151,6 +151,7 @@ export async function startMusicAssistantFixture(port = 0) {
     else if (command === 'players/get') result = { ...player, player_id: args.player_id };
     else if (command === 'players/cmd/volume_set') player.volume_level = volumeClamp ?? args.volume_level;
     else if (command === 'players/cmd/group_volume') player.group_volume = volumeClamp ?? args.volume_level;
+    else if (command === 'music/search' && args.media_types[0] === 'album') result = { albums: [] };
     else if (command === 'music/search') {
       if (args.search_query === 'failure') { res.statusCode = 503; res.end('PRIVATE FIXTURE ERROR'); return; }
       const actualNames = ['Metallica', 'Iron Maiden', 'Megadeth', 'Slayer'];

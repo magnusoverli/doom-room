@@ -10,6 +10,7 @@ import { PlayerController } from './player-controller';
 import { Playback, roomMessages } from './playback';
 import { ViewNodes, children, prop, text, attr } from './view-nodes';
 import { CatalogueRow } from './catalogue-row';
+import { releaseFilters } from './release-filters';
 import { PublicRoom } from './public-room';
 import { displayHasSideRail, observeDisplayLayout } from './display-stage';
 import { joinQrImage } from './join-qr';
@@ -64,7 +65,8 @@ let catalogueRetry: CatalogueAction | undefined;
 let catalogueRetryReplace = false;
 let catalogueSequence = 0;
 let artists: CatalogueArtist[] = [];
-let albums: CatalogueAlbum[] = [];
+let releases = releaseFilters([]);
+let releaseIndex = 0;
 let chosenArtist: CatalogueArtist | undefined;
 let chosenAlbum: CatalogueAlbum | undefined;
 let artistNotices: string[] = [];
@@ -77,20 +79,27 @@ let searchOpen = false;
 let sheetDepth = 0;
 /** Playlist length when the sheet opened: Done shows the songs added since. */
 let openedWith = 0;
-const browseSnapshot = () => ({ results, searchText, searchDone, artists, albums, chosenArtist, chosenAlbum,
-  artistNotices, albumNotices, trackNotices, scroll: scrollY, searchOpen, sheetDepth });
+const batchSize = 50;
+let visibleRows = batchSize;
+let releaseBatch: (() => void) | undefined;
+function stopBatches() { releaseBatch?.(); releaseBatch = undefined; }
+signal.addEventListener('abort', stopBatches, { once: true });
+const browseSnapshot = () => ({ results, searchText, searchDone, artists, releases, releaseIndex, chosenArtist, chosenAlbum,
+  artistNotices, albumNotices, trackNotices, visibleRows, scroll: scrollY, searchOpen, sheetDepth });
 function setSearchOpen(open: boolean) {
   searchOpen = open; if (!open) sheetDepth = 0;
   if (page === 'participant') document.body.dataset.musicSearch = open ? 'open' : 'closed';
 }
 /** Restores a browse snapshot; without one, clears all results (optionally keeping the typed query). */
 function restoreBrowse(snapshot?: ReturnType<typeof browseSnapshot>, query = snapshot?.searchText ?? '') {
+  visibleRows = snapshot?.visibleRows ?? batchSize;
   results = snapshot?.results ?? []; searchText = query; searchDone = snapshot?.searchDone ?? false;
-  artists = snapshot?.artists ?? []; albums = snapshot?.albums ?? []; chosenArtist = snapshot?.chosenArtist; chosenAlbum = snapshot?.chosenAlbum;
+  artists = snapshot?.artists ?? []; releases = snapshot?.releases ?? releaseFilters([]); releaseIndex = snapshot?.releaseIndex ?? 0;
+  chosenArtist = snapshot?.chosenArtist; chosenAlbum = snapshot?.chosenAlbum;
   artistNotices = snapshot?.artistNotices ?? []; albumNotices = snapshot?.albumNotices ?? []; trackNotices = snapshot?.trackNotices ?? [];
 }
 function resetBrowse(snapshot?: ReturnType<typeof browseSnapshot>) {
-  catalogue.cancel(); catalogue.unprepare(); resetCatalogueTask();
+  catalogue.cancel(); resetCatalogueTask();
   restoreBrowse(snapshot);
 }
 const browseHistory = page === 'participant' ? new BrowseHistory(browseSnapshot, snapshot => {
@@ -116,6 +125,7 @@ function openSearch(focus = true) {
 /** Done: return to the page in one step. */
 function closeSearch() {
   if (!searchOpen) return;
+  catalogue.cancel(); stopBatches();
   if (browseHistory && sheetDepth > 0) { history.go(-sheetDepth); return; }
   resetBrowse();
   setSearchOpen(false); render(); searchClosed();
@@ -356,7 +366,7 @@ function showCatalogueStart() {
 }
 /** `replace`: the new list takes the current history entry's place (a new search in the phone sheet). */
 async function runCatalogue(action: CatalogueAction, replace = false) {
-  catalogue.cancel();
+  // browse() adopts the pointer-down request before cancelling older work.
   const sequence = ++catalogueSequence;
   const focusId = document.activeElement instanceof HTMLElement ? document.activeElement.id : '';
   let newList = false;
@@ -368,6 +378,7 @@ async function runCatalogue(action: CatalogueAction, replace = false) {
     catalogueRetry = action; catalogueRetryReplace = replace;
   } finally {
     if (sequence === catalogueSequence) {
+      if (newList) visibleRows = batchSize;
       catalogueBusy = false; searching = false; render();
       if (focusId && document.activeElement === document.body) {
         restoringFocus = true;
@@ -383,11 +394,6 @@ async function runCatalogue(action: CatalogueAction, replace = false) {
       }
     }
   }
-}
-function catalogueButton(text: string, action: CatalogueAction, secondary = true) {
-  const control = el('button', text, secondary ? 'secondary' : ''); control.type = 'button';
-  control.disabled = !realtime || !view?.connected;
-  control.onclick = () => { void runCatalogue(action); }; return control;
 }
 function participantLayoutKey(current: View) {
   return JSON.stringify({ ...current, revision: undefined, output: undefined, ownPlayback: undefined, progress: undefined, playbackStatus: undefined, nowPlaying: undefined,
@@ -593,7 +599,16 @@ function participant() {
   }
   children(searchHeading, searchTitle);
   const form = v.el('form', 'form', undefined, 'search-form');
-  const input = v.get('input', () => { const node = el('input'); node.type = 'search'; node.enterKeyHint = 'search'; node.required = true; node.maxLength = 200; node.id = 'catalogue-search'; node.setAttribute('aria-label', 'Search catalogue'); node.oninput = () => { searchText = node.value; }; return node; });
+  const input = v.get('input', () => {
+    const node = el('input'); node.type = 'search'; node.enterKeyHint = 'search'; node.required = true;
+    node.maxLength = 200; node.id = 'catalogue-search'; node.setAttribute('aria-label', 'Search catalogue');
+    node.oninput = () => {
+      searchText = node.value;
+      catalogue.cancel();
+      if (catalogueBusy) { resetCatalogueTask(); render(); }
+    };
+    return node;
+  });
   prop(input, 'placeholder', 'Search for an artist'); prop(input, 'value', searchText); prop(input, 'disabled', !connected);
   const submit = v.get('submit', () => { const node = el('button'); node.id = 'catalogue-search-submit'; node.type = 'submit'; return node; }); text(submit, searching ? 'Searching…' : 'Search'); prop(submit, 'disabled', !realtime || !view.connected || !connected);
   // Cancel pending work too, so a late response cannot refill the cleared list.
@@ -635,14 +650,17 @@ function participant() {
   const foundNodes: Node[] = [];
   // One level at a time: matching artists, then the chosen artist's albums, then the chosen album's tracks.
   const level = chosenAlbum ? 'track' : chosenArtist ? 'album' : 'artist';
+  const { items: albums, label: releaseLabel } = releases[releaseIndex]!;
+  const releaseHeading = releases.length > 1 ? 'Releases' : releaseLabel;
   const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-  const resultSummary = counted(level === 'artist' ? artists.length : level === 'album' ? albums.length : results.length, level);
+  const resultSummary = level === 'album' && releaseHeading !== 'Albums' ? counted(albums.length, 'release')
+    : counted(level === 'artist' ? artists.length : level === 'album' ? albums.length : results.length, level);
   const notices = level === 'artist' ? artistNotices : level === 'album' ? albumNotices : trackNotices;
   const announcement = searching ? 'Searching…' : catalogueBusy ? 'Loading music…' : searchDone ? `${resultSummary} found.` : '';
   if (searchAnnouncement.textContent !== announcement) searchAnnouncement.textContent = announcement;
   if (catalogueError) {
     const notice = v.el('error', 'div', undefined, 'list-notice'); const message = v.el('error-text', 'p', catalogueError); attr(message, 'role', 'alert');
-    const retry = v.get('retry', () => { const node = catalogueButton('Try again', () => catalogueRetry?.()); node.id = 'catalogue-retry'; return node; });
+    const retry = v.get('retry', () => { const node = el('button', 'Try again', 'secondary'); node.type = 'button'; node.id = 'catalogue-retry'; return node; });
     prop(retry, 'disabled', !realtime || !view.connected);
     // runCatalogue clears the retry slot before executing; capture the current request.
     const retryAction = catalogueRetry; const retryReplace = catalogueRetryReplace;
@@ -654,7 +672,11 @@ function participant() {
   if (!catalogueBusy) for (const [index, notice] of notices.entries()) foundNodes.push(v.el(`notice-${index}`, 'p', notice, 'muted small'));
   if (chosenArtist) {
     const crumbs = v.el('crumbs', 'div', undefined, 'browse-crumbs');
-    const back = v.get('back', () => { const node = catalogueButton('', () => browseHistory?.back()); node.classList.add('browse-back'); return node; }); text(back, chosenAlbum ? '← Albums' : '← Artists'); prop(back, 'disabled', !realtime || !view.connected); prop(back, 'id', chosenAlbum ? 'browse-albums' : 'browse-artists');
+    const back = v.get('back', () => {
+      const node = el('button', '', 'secondary browse-back'); node.type = 'button';
+      node.onclick = () => { catalogue.cancel(); browseHistory?.back(); };
+      return node;
+    }); text(back, chosenAlbum ? '← Albums' : '← Artists'); prop(back, 'disabled', !realtime || !view.connected); prop(back, 'id', chosenAlbum ? 'browse-albums' : 'browse-artists');
     attr(back, 'aria-label', chosenAlbum ? 'Back to albums' : 'Back to artists');
     // Phones (music-collection.css): a chevron, the cover, then the title over "Artist · Year" (or "Albums"),
     // in place of the one-line heading desktop keeps.
@@ -663,10 +685,24 @@ function participant() {
     const heading = v.el('browse-heading', 'div', undefined, 'browse-heading');
     children(heading, art.update(chosenAlbum ? chosenAlbum.artwork : chosenArtist.artwork),
       v.el('browse-heading-title', 'h3', chosenAlbum ? chosenAlbum.name : chosenArtist.name),
-      v.el('browse-heading-sub', 'p', chosenAlbum ? [chosenArtist.name, chosenAlbum.year].filter(Boolean).join(' · ') : 'Albums', 'muted'));
-    children(crumbs, back, v.el('browse-title', 'h3', chosenAlbum ? `${chosenArtist.name} · ${chosenAlbum.name}` : `${chosenArtist.name} — albums`), heading,
+      v.el('browse-heading-sub', 'p', chosenAlbum ? [chosenArtist.name, chosenAlbum.year].filter(Boolean).join(' · ') : releaseHeading, 'muted'));
+    children(crumbs, back, v.el('browse-title', 'h3', chosenAlbum ? `${chosenArtist.name} · ${chosenAlbum.name}` : `${chosenArtist.name} — ${releaseHeading}`), heading,
       chosenAlbum && !catalogueBusy && results.length > 0 ? music.albumButton(chosenAlbum, results, realtime && view.connected) : undefined);
     foundNodes.push(crumbs);
+    if (level === 'album' && !catalogueBusy && releases.length > 1) {
+      const filter = v.el('release-filter', 'select', undefined, 'release-filter');
+      attr(filter, 'aria-label', 'Release type');
+      children(filter, ...releases.map(({ label, items }, index) => {
+        const option = v.el(`release-${index}`, 'option', `${label} (${items.length})`);
+        option.value = String(index); return option;
+      }));
+      prop(filter, 'selectedIndex', releaseIndex);
+      filter.onchange = () => {
+        releaseIndex = filter.selectedIndex; visibleRows = batchSize;
+        render(); browseHistory?.remember();
+      };
+      foundNodes.push(filter);
+    }
   }
   const rowIds = new Set<string>(); const occurrences = new Map<string, number>();
   const row = (kind: 'artist' | 'album' | 'track', item: CatalogueArtist | CatalogueAlbum | CatalogueTrack, position?: number) => {
@@ -686,7 +722,10 @@ function participant() {
         void runCatalogue(async () => {
           const response = await catalogue.browse(kind === 'artist' ? 'albums' : 'tracks', selected.id);
           if (!response) return;
-          if (kind === 'artist') { chosenArtist = selected; chosenAlbum = undefined; albums = response.albums ?? []; albumNotices = response.notices ?? []; results = []; }
+          if (kind === 'artist') {
+            chosenArtist = selected; chosenAlbum = undefined; releases = releaseFilters(response.albums ?? []); releaseIndex = 0;
+            albumNotices = response.notices ?? []; results = [];
+          }
           else { chosenAlbum = selected as CatalogueAlbum; results = response.tracks ?? []; trackNotices = response.notices ?? []; }
           return true;
         });
@@ -695,7 +734,29 @@ function participant() {
   };
   const shown = catalogueBusy ? [] : level === 'artist' ? artists : level === 'album' ? albums : results;
   // An album's songs come in album order, so their place in the list is their track number.
-  shown.forEach((item, index) => foundNodes.push(row(level, item, level === 'track' ? index + 1 : undefined)));
+  const rows = (start: number, end: number) => shown.slice(start, end).map((item, index) =>
+    row(level, item, level === 'track' ? start + index + 1 : undefined));
+  foundNodes.push(...rows(0, visibleRows));
+  if (visibleRows < shown.length) {
+    // Append only the new rows. The full list stays available for counts and Add album.
+    const more = v.el('more-results', 'button', `Show more ${level}s`, 'secondary');
+    more.type = 'button'; foundNodes.push(more);
+    const append = () => {
+      if (!more.isConnected || more.onclick !== append) return;
+      const start = visibleRows;
+      visibleRows = Math.min(shown.length, start + batchSize);
+      const batch = rows(start, visibleRows);
+      more.before(...batch);
+      if (document.activeElement === more) (batch[0]?.querySelector('button') ?? batch[0])?.focus();
+      if (visibleRows === shown.length) { stopBatches(); more.remove(); }
+    };
+    more.onclick = append;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) append();
+    }, { rootMargin: '0px 0px 600px' });
+    observer.observe(more);
+    releaseBatch = () => { observer.disconnect(); more.onclick = null; };
+  }
   if (searchDone && !catalogueBusy && !shown.length) foundNodes.push(v.el('empty-browse', 'p', level === 'artist' ? 'No artists found. Try another search.'
     : level === 'album' ? 'No albums returned for this artist.' : 'No tracks returned for this album.', 'muted'));
   for (const id of catalogueRows.keys()) if (!rowIds.has(id)) catalogueRows.delete(id);
@@ -792,6 +853,7 @@ function participantEntry() {
 }
 function render() {
   if (signal.aborted) return;
+  stopBatches();
   updateHeader();
   if (page === 'settings') return;
   if (page === 'display') { renderDisplay(); return; }
@@ -879,7 +941,7 @@ async function init() {
 // CSS decides QR placement; the listening order measures its own available space.
 if (page === 'display') observeDisplayLayout(() => { updateHeader(); renderDisplay(); }, signal);
 void init();
-window.addEventListener('pagehide', () => { clearTimeout(reconnectTimer); realtime = false; player.cancel(); catalogue.cancel(); stream?.close(); stream = undefined; listeningOrder.stop(); library.stop(); music.stopUploads(); }, { signal });
+window.addEventListener('pagehide', () => { clearTimeout(reconnectTimer); realtime = false; player.cancel(); catalogue.cancel(); stopBatches(); stream?.close(); stream = undefined; listeningOrder.stop(); library.stop(); music.stopUploads(); }, { signal });
 window.addEventListener('pageshow', event => { if (event.persisted) void init(); }, { signal });
 window.addEventListener('offline', () => {
   clearTimeout(reconnectTimer);
