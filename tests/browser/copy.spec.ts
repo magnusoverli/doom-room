@@ -76,7 +76,7 @@ test('without Music Assistant, search says to connect it and opens once it is co
   expect(isolatedApp.calls.some(call => /play_media|cmd\/play|cmd\/volume/.test(call.command))).toBe(false);
 });
 
-test('dragging a song to the top only changes the first selection and Play first selection starts it explicitly', async ({ page, isolatedApp }) => {
+test('dragging a song to the top only changes the next pick and Play your next pick starts it explicitly', async ({ page, isolatedApp }) => {
   await isolatedApp.connect(); isolatedApp.addTracks([{ title: 'Northern Lights' }, { title: 'Night Bus Home' }]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/join'); await page.getByLabel('Display name').fill('Selections listener'); await page.getByLabel('4-digit PIN', { exact: true }).fill('1234');
@@ -90,7 +90,7 @@ test('dragging a song to the top only changes the first selection and Play first
   await expect(list.locator('.saved-track').first().locator('strong')).toHaveText('Night Bus Home');
   const before = await (await page.request.get('/api/participant/state')).json();
   expect(before.ownPlayback).toBeNull(); expect(before.playbackStatus).toBe('idle');
-  await page.getByRole('button', { name: /^(Play first selection|Play pick)$/ }).click();
+  await page.getByRole('button', { name: /^(Play your next pick|Play pick)$/ }).click();
   await expect(page.locator('.playback-card .playback-status')).toHaveText('● Playing');
   const after = await (await page.request.get('/api/participant/state')).json();
   expect(after.turnId).toBe(before.turnId); expect(after.ownPlayback.track.title).toBe('Night Bus Home');

@@ -263,7 +263,7 @@ export class PreparationPanel {
     children(heading, summary, (canImport || clearable) && actions);
     const notice = attention ? 'Your playlist needs attention. Retry it after Done.' : '';
     text(this.toast, notice); prop(this.toast, 'hidden', !notice); this.toast.classList.toggle('needs-attention', attention);
-    const status = v.el('status', 'p', library.loading ? 'Loading your private list…' : library.saving ? 'Saving…' : library.pending ? 'Save not confirmed. Your change is kept.' : !navigator.onLine ? 'Offline · saved list retained' : snapshot ? 'Private · Saved ✓' : 'Selections unavailable', 'list-save-status'); attr(status, 'role', 'status');
+    const status = v.el('status', 'p', library.loading ? 'Loading your private list…' : library.saving ? 'Saving…' : library.pending ? 'Save not confirmed. Your change is kept.' : !navigator.onLine ? 'Offline · saved list retained' : snapshot ? 'Private · Saved ✓' : 'Playlist unavailable', 'list-save-status'); attr(status, 'role', 'status');
     const body = v.get('body', () => { const node = el('div', undefined, 'list-body'); node.id = 'music-list-body'; node.dataset.scrollKey = 'private-list'; return node; });
     // Phones only (music-collection.css): looks like a search field and opens the search sheet.
     const find = v.get('find', () => {

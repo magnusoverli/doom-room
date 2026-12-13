@@ -4,7 +4,7 @@ import type { UserManager } from './users.js';
 import { operation } from './operation.js';
 
 /** Automatic play: when a song ends, start the selected participant's first upcoming saved song,
- * exactly as their own Play first selection would. Anything that prevents it (the setting switched
+ * exactly as their own Play your next pick would. Anything that prevents it (the setting switched
  * off, an empty list, a pending review, a disconnected source or speaker, a changed turn) leaves
  * the turn with them to choose as usual. */
 export function attachAutoplay(engine: Engine, lists: PreparationManager, users: Pick<UserManager, 'listOwner' | 'ownerAvailable'>) {

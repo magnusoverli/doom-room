@@ -219,7 +219,7 @@ export class Playback {
     prop(stop, 'disabled', !permitted || !playback || playback.status === 'stopped' || (host && state.busy));
     const controls = this.nodes.el('transport', 'div', undefined, 'playback-transport');
     attr(controls, 'role', 'group'); attr(controls, 'aria-label', 'Playback controls');
-    const play = this.options.role === 'participant' ? this.button('player-play-next', 'Play first selection', () => {
+    const play = this.options.role === 'participant' ? this.button('player-play-next', 'Play your next pick', () => {
       if (this.options.role !== 'participant') return;
       if (!this.state?.firstSelection) this.options.find();
       else if (this.nextTrackMode(this.state)) this.options.next(); else this.options.playFirst();
@@ -236,9 +236,9 @@ export class Playback {
       if (find) {
         prop(play, 'title', 'Your playlist is empty. Search for a song to play.'); this.decorate(play, 'Find a song', 'search', 'Find song');
       } else if (skip) {
-        prop(play, 'title', next ? `Next track: ${next.title}` : 'Your list is empty'); this.decorate(play, 'Next track', 'next', 'Next');
+        prop(play, 'title', next ? `Next track: ${next.title}` : 'Your playlist is empty'); this.decorate(play, 'Next track', 'next', 'Next');
       } else {
-        prop(play, 'title', next ? `Play first selection: ${next.title}` : 'Save a track to play it here'); this.decorate(play, 'Play first selection', 'play', 'Play pick');
+        prop(play, 'title', next ? `Play your next pick: ${next.title}` : 'Add a song to your playlist to play it here'); this.decorate(play, 'Play your next pick', 'play', 'Play pick');
       }
       play.classList.toggle('is-next-track', skip);
     }
@@ -329,7 +329,7 @@ export class Playback {
     const statusLine = v.el('status-line', 'div', undefined, 'player-status-line');
     // Without secret playback, every song shows on the room display from the start: nothing to reveal.
     const secret = view.secretPlayback !== false;
-    const privacy = playback ? !secret || playback.revealed && view.ownPlayback?.revealed ? 'Visible on room display' : playback.revealed ? 'Revealing…' : 'Hidden on room display' : next ? 'First saved selection' : 'Your player';
+    const privacy = playback ? !secret || playback.revealed && view.ownPlayback?.revealed ? 'Visible on room display' : playback.revealed ? 'Revealing…' : 'Hidden on room display' : next ? 'Your next pick' : 'Your player';
     const turnReady = Boolean(view.myTurn && !playback && !starting && online && view.connected && !state.error);
     const notice = state.error ? 'Action failed · tap details' : !online ? 'Connection lost' : !view.connected ? 'Player unavailable'
       : view.me?.turnsPaused ? 'Your turns are paused' : !view.myTurn ? 'Waiting for turn' : turnReady ? next ? 'Your turn · play your pick' : 'Your turn · choose a song' : '';

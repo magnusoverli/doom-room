@@ -104,7 +104,7 @@ See [private lists](private-lists.md) and [uploaded audio](uploaded-audio.md). F
 
 ## Play a turn
 
-Only the current participant can start a track or reveal its details. Participant playback controls are available only during their turn, and search results show **Play** only then. Choose **Play** from a search result or **Play first selection** (**Play pick** on phones) in the player to start the first entry in **Your playlist**. On a phone with an empty playlist, the player offers **Find song** in its place, which opens search.
+Only the current participant can start a track or reveal its details. Participant playback controls are available only during their turn, and search results show **Play** only then. Choose **Play** from a search result, or **Play your next pick** (**Play pick** on phones) in the player to start your next pick: the first song in **Your playlist**. On a phone with an empty playlist, the player offers **Find song** in its place, which opens search.
 
 On phones, the compact participant player places **Finish** / **Pass** alongside the playback controls, with captions beneath their icons. **Reveal details** has its own bottom row; switching Secret playback off removes that row and makes the player shorter. The playback state and notices (such as **Paused** or **Connection lost**) sit between the elapsed and total times under the progress bar; whether the song is hidden or revealed shows on the Reveal button.
 
@@ -132,7 +132,7 @@ Choose one option under **Settings → Playback → When a song ends**:
 | **Play the next participant’s song** | Move to the next participant and play their first upcoming playlist track. Continue in listening order while each participant has a song ready. |
 | **Continue current participant’s playlist** | Keep the current participant and play their next upcoming track. If their playlist is empty or the track cannot play, keep their turn and wait. They can choose another song or finish their turn. |
 
-Automatic playback works as if the participant chose **Play first selection**: the track moves to **Previously played**, starts hidden if Secret playback is enabled, and follows the usual reveal settings. Played tracks do not loop. Existing automatic-play preferences carry over: on becomes **Play the next participant’s song**, and off becomes **Pass turn and wait**.
+Automatic playback works as if the participant chose **Play your next pick**: the track moves to **Previously played**, starts hidden if Secret playback is enabled, and follows the usual reveal settings. Played tracks do not loop. Existing automatic-play preferences carry over: on becomes **Play the next participant’s song**, and off becomes **Pass turn and wait**.
 
 In either automatic mode, Doom Room can send one upcoming catalogue song to Music Assistant while the current song plays. Anyone with independent Music Assistant queue access may see it. Your playlist stays editable. **Once the speaker has buffered that song, it may play even if you change the playlist, listening order or setting.** Switching to **Pass turn and wait** then takes effect after that song. **Stop song** stops playback immediately.
 
@@ -144,7 +144,7 @@ Both players offer **Pause / Resume** and **Stop song** controls, separate from 
 
 The current participant can move within their playing song by clicking, tapping or dragging the progress bar in **Your music**. The line thickens on hover, focus or drag. A bubble shows the chosen time, and the speaker moves when the drag ends. With the keyboard, the arrow keys move 5 seconds and Page Up/Page Down 30 seconds; the speaker moves shortly after the last key press, and Escape cancels. While the speaker moves, the status shows **Moving to 2:14…**. If the song is hidden and automatic reveal is on, the bubble shows **Reveals the song** past the reveal marker: releasing there reveals it on the room display. A paused song cannot be moved (Music Assistant would start playing it), and the host and other participants cannot seek. If the speaker refuses or does not confirm the move, the song keeps playing from where it was.
 
-When **When a song ends** is set to **Continue current participant’s playlist**, **Play first selection** becomes **Next track** while a song plays or is paused. It starts the participant's next upcoming track at once, without asking, and keeps their turn. In the other modes, **Play first selection** still asks before replacing the current song.
+When **When a song ends** is set to **Continue current participant’s playlist**, **Play your next pick** becomes **Next track** while a song plays or is paused. It starts the participant's next upcoming track at once, without asking, and keeps their turn. In the other modes, **Play your next pick** still asks before replacing the current song.
 
 **Host desk** shows playback progress and whether the song is hidden or visible on the room display. Exact times appear after the participant reveals the song. **Stop song — keep turn** is directly available and asks for confirmation. **Skip turn** stops the app-owned song and passes control to the next participant; it asks for confirmation, including while the participant is still choosing. The host player has **Pause / Resume** and **Stop song** but no Play button, because only the current participant starts their song.
 

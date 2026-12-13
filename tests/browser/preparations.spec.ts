@@ -115,7 +115,7 @@ test('lost save replies retain a reload-safe draft and conflicts require explici
   } finally { await r.close(); }
 });
 
-test('Play first selection keeps optimistic controls responsive while its list bookkeeping reply is delayed', async ({ browser, page: host, isolatedApp }) => {
+test('Play your next pick keeps optimistic controls responsive while its list bookkeeping reply is delayed', async ({ browser, page: host, isolatedApp }) => {
   const r = await room(browser, host, isolatedApp); const page = r.first;
   let release = () => {};
   try {

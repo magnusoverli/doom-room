@@ -50,7 +50,7 @@ For guests on mobile data or when moving between venues, enable **Settings → A
 
 ## How it works
 
-The host opens **Host desk** to share invitations and arrange the listening order. Guests join on their phones, open **Your music**, browse **Find music**, and add tracks to **Your playlist** or upload an audio file. During a turn, the current participant selects **Play** from search results or **Play first selection** in the player, then **Reveal details** to show the track information. The turn passes automatically when Music Assistant confirms the track has finished, or earlier with **Finish turn**.
+The host opens **Host desk** to share invitations and arrange the listening order. Guests join on their phones, open **Your music**, browse **Find music**, and add tracks to **Your playlist** or upload an audio file. During a turn, the current participant selects **Play** from search results or **Play your next pick** (**Play pick** on phones) in the player, then **Reveal details** to show the track information. The turn passes automatically when Music Assistant confirms the track has finished, or earlier with **Finish turn**.
 
 There is one persistent room, not separate events or temporary sessions. People, saved lists, and settings survive app restarts; playback and reveal reset. Joining, restarting, **Finish turn** and **Skip turn** never start the next track. **Settings → Playback → When a song ends** lets you pass the turn and wait (the default), play the next participant’s first upcoming song, or continue the current participant’s playlist. Continuing a playlist keeps their turn and waits if the list is empty or the next song cannot play. Finding and playing music needs Music Assistant; until it is connected, search says so.
 

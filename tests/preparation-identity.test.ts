@@ -80,7 +80,7 @@ test('a stale cookie without saved data does not block automatic setup for an un
 test('invalid authorization and corrupt data in an existing unbound list cannot be mistaken for a stale cookie', async () => {
   const f = await fixture(); const owner = await createPlaylist(f.manager);
   const saved = await f.manager.add(owner.credential, operation(0), selection());
-  await assert.rejects(f.identity.ensure(member(), `${owner.view.ownerId}.${'x'.repeat(43)}`), /selections are unavailable/);
+  await assert.rejects(f.identity.ensure(member(), `${owner.view.ownerId}.${'x'.repeat(43)}`), /playlist is unavailable/);
   assert.deepEqual(await f.manager.read(owner.credential), saved.view);
   const file = join(f.directory, 'preparations', `${owner.view.ownerId}.json`);
   await writeFile(file, 'corrupt-list');
@@ -95,7 +95,7 @@ test('invalid bindings fail closed rather than creating an empty replacement', a
   const binding = join(f.directory, 'preparations', 'bindings', `${createHash('sha256').update(credential).digest('hex')}.json`);
   await writeFile(binding, 'invalid'); await assert.rejects(f.identity.ensure(credential, owner.credential), /Nothing was reset/);
   assert.deepEqual(await f.manager.read(owner.credential), saved.view);
-  await assert.rejects(f.identity.ensure(member(), 'invalid-cookie'), /selections are unavailable/);
+  await assert.rejects(f.identity.ensure(member(), 'invalid-cookie'), /playlist is unavailable/);
 });
 
 test('a missing binding reuses the deterministic list without losing its entries', async () => {

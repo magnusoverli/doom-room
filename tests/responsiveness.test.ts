@@ -171,7 +171,7 @@ test('private revocation during a saved start cannot disclose a cached list or c
   });
   await held.entered;
   const state = (await store.load(owner.view.ownerId))!; state.credentials[0]!.hash = '0'.repeat(64); await store.save(state);
-  await assert.rejects(manager.selection(owner.credential, added.entryId), /selections are unavailable/);
+  await assert.rejects(manager.selection(owner.credential, added.entryId), /playlist is unavailable/);
   held.release(); const result = await playing;
   assert.equal(result.value, 'audio confirmed'); assert.equal(result.preparation, undefined); assert.ok(result.warning);
   assert.equal((await store.load(owner.view.ownerId))!.pendingPlay?.entryId, added.entryId);

@@ -12,6 +12,7 @@
 - Removing a song from your playlist with **✕** now offers **Undo** for a few seconds, which puts the song back in its place.
 - On phones, a handle at the start of each playlist song lets you drag it straight away; press and hold still works.
 - On phones, long song titles in the playlist and in search results take up to two lines instead of being cut off.
+- The player's **Play first selection** is now **Play your next pick** (**Play pick** on phones). The player details, automatic-play settings and messages use the same words: your next pick is the first song in your playlist.
 
 ## [2.1.19] — 2026-12-13
 

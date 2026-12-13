@@ -53,7 +53,7 @@ test('participant typography, surfaces and desktop alignment match the host page
     await expect(page.locator('.catalogue-panel > .catalogue-results')).toHaveCount(1);
     await expect(page.locator('.music-workspace > .catalogue-results, .catalogue-panel .panel')).toHaveCount(0);
     await expect(page.locator('.preparation-list').getByRole('button', { name: /^(Play|Pause|Resume|Finish turn)/ })).toHaveCount(0);
-    await expect(page.locator('.playback-card').getByRole('button', { name: 'Play first selection', exact: true })).toBeEnabled();
+    await expect(page.locator('.playback-card').getByRole('button', { name: 'Play your next pick', exact: true })).toBeEnabled();
     expect((await page.getByRole('button', { name: 'Choose audio file', exact: true }).boundingBox())!.y).toBeLessThan((await page.locator('.catalogue-results').boundingBox())!.y);
     await page.screenshot({ path: 'test-results/participant-coherent-desktop.png', fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });

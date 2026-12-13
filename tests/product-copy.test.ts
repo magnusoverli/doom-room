@@ -50,7 +50,7 @@ test('identities owned by other systems stay unchanged', () => {
 });
 
 test('active browser and backend copy does not reintroduce event branding or ambiguous action labels', () => {
-  const stale = ['Albums of the Year', 'Saved list', 'Play next', 'Make next', 'Reveal song', 'Keep them guessing.', 'listening circle', "'AOTY'", "'Listening Room'"];
+  const stale = ['Albums of the Year', 'Saved list', 'Play next', 'Play first selection', 'First saved selection', 'saved selection', 'Make next', 'Reveal song', 'Keep them guessing.', 'listening circle', "'AOTY'", "'Listening Room'"];
   function check(directory: string) {
     for (const entry of readdirSync(new URL(`../${directory}`, import.meta.url), { withFileTypes: true })) {
       const path = join(directory, entry.name);

@@ -129,7 +129,7 @@ export class PreparationController {
     }
     catch (error) {
       if (epoch !== this.epoch) return;
-      this.error = error instanceof Error ? error.message : 'Your selections could not be loaded.';
+      this.error = error instanceof Error ? error.message : 'Your playlist could not be loaded.';
       if (error instanceof RequestError && error.status === 401) { this.stop(); this.server = undefined; }
     } finally {
       if (sequence === this.loadSequence) {
@@ -152,7 +152,7 @@ export class PreparationController {
     this.stopStream?.();
     this.stopStream = participantEvents.subscribe('library', {
       state: event => this.accept(JSON.parse(event.data)),
-      revoked: () => { this.stop(); this.server = undefined; this.error = 'Your selections could not be read. Reload the participant page.'; this.changed(); },
+      revoked: () => { this.stop(); this.server = undefined; this.error = 'Your playlist could not be read. Reload the participant page.'; this.changed(); },
     });
   }
   stop() {
@@ -169,7 +169,7 @@ export class PreparationController {
     if (!this.isMember()) throw new Error('Join the room before adding tracks.');
     if (this.server) return;
     await this.start();
-    if (!this.server) throw new Error(this.error || 'Your selections are not ready. Try again.');
+    if (!this.server) throw new Error(this.error || 'Your playlist is not ready. Try again.');
   }
   async add(track: CatalogueTrack) {
     try { await this.ensureOwner(); await this.edit('add', { trackId: track.id }, track.title); }

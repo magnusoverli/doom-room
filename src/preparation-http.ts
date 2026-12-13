@@ -39,7 +39,7 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
       : rate === 'limited' ? new AppError(429, 'Too many list changes. Wait a minute; saved entries were kept.') : undefined);
   });
   app.get(`${prefix}/state`, async (req, res) => {
-    if (!credential(req)) throw new AppError(401, 'Your selections are not ready. Reload the participant page.');
+    if (!credential(req)) throw new AppError(401, 'Your playlist is not ready. Reload the participant page.');
     const view = await manager.read(credential(req)); setCookie(res, credential(req)); res.json(view);
     void manager.cleanupDeletedUploads(credential(req), (ownerId, assetId) => uploads.remove(ownerId, assetId)).catch(() => {});
   });
@@ -47,7 +47,7 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
     body(req, empty);
     const context = engine.catalogueContext(member(req));
     const owner = await users.ensureList(member(req), credential(req));
-    if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed before selections were ready.');
+    if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed before your playlist was ready.');
     setCookie(res, owner.credential); res.json(owner.view);
     void manager.cleanupDeletedUploads(owner.credential, (ownerId, assetId) => uploads.remove(ownerId, assetId)).catch(() => {});
   });

@@ -35,9 +35,9 @@ export class ParticipantPlayerDetails {
     const header = v.el('header', 'div', undefined, 'player-details-header'); children(header, heading, close);
     const error = v.el('error', 'p', details.error ?? '', 'player-details-error'); prop(error, 'hidden', !details.error);
     const song = v.el('song', 'h3', details.title ?? 'No song selected');
-    const artist = v.el('artist', 'p', details.artist ?? 'Search for a song or choose one from your saved selections.');
+    const artist = v.el('artist', 'p', details.artist ?? 'Search for a song, or play your next pick from your playlist.');
     const album = v.el('album', 'p', details.album ?? '', 'muted'); prop(album, 'hidden', !details.album);
-    const next = v.el('next', 'p', details.next ? `First saved selection: ${details.next}` : 'No saved selections.', 'muted');
+    const next = v.el('next', 'p', details.next ? `Your next pick: ${details.next}` : 'Your playlist is empty.', 'muted');
     const output = v.el('output', 'p', details.output ?? '', 'muted'); prop(output, 'hidden', !details.output);
     children(this.dialog, header, error, song, artist, album, next, output);
     attr(this.button, 'aria-description', details.error ? `Action failed: ${details.error}` : details.title);

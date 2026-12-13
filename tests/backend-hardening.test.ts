@@ -150,7 +150,7 @@ test('capture reauthorizes and checks the current list after provider work', asy
   const store = new PreparationFileStore(directory); const manager = new PreparationManager(store); const owner = await createPlaylist(manager);
   const held = gate(); t.after(held.release);
   const adding = manager.addCaptured(owner.credential, edit(0), 'reference', async () => { held.enter(); await held.pending; return selected; });
-  const rejected = assert.rejects(adding, /selections are unavailable/); await held.entered;
+  const rejected = assert.rejects(adding, /playlist is unavailable/); await held.entered;
   const state = (await store.load(owner.view.ownerId))!; state.credentials[0]!.hash = '0'.repeat(64); await store.save(state);
   held.release(); await rejected;
   const replacement = await createPlaylist(manager);

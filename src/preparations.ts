@@ -86,7 +86,7 @@ export interface PreparationStore {
   save(state: PreparationState): Promise<void>;
   remove?(ownerId: string): Promise<void>;
 }
-/** Whether a saved selection can play through the current connection. */
+/** Whether a saved song can play through the current connection. */
 export function savedSourceAvailable(integrations?: { configured: boolean; uploadPlaybackAvailable: boolean; sourceBindingId: string | null }) {
   return (selection: SavedSelection) => selection.source === 'demo' ? false
     : selection.source === 'upload' ? Boolean(integrations?.uploadPlaybackAvailable) : selection.sourceBindingId === integrations?.sourceBindingId;
@@ -181,9 +181,9 @@ function input<T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
   const parsed = schema.safeParse(value); if (!parsed.success) throw new AppError(400, 'Invalid list request. Refresh your list and try again.'); return parsed.data;
 }
 function identity(credential: string) {
-  if (typeof credential !== 'string' || credential.length > 100) throw new AppError(401, 'Your selections are unavailable. Reload the participant page.');
+  if (typeof credential !== 'string' || credential.length > 100) throw new AppError(401, 'Your playlist is unavailable. Reload the participant page.');
   const [ownerId, secret, extra] = credential.split('.');
-  if (extra !== undefined || !id.validate(ownerId) || !secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new AppError(401, 'Your selections are unavailable. Reload the participant page.');
+  if (extra !== undefined || !id.validate(ownerId) || !secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new AppError(401, 'Your playlist is unavailable. Reload the participant page.');
   return { ownerId: ownerId!, secretHash: hash(credential) };
 }
 const fingerprint = (selection: SavedSelection) => hash(JSON.stringify(selection.source === 'demo'
@@ -219,7 +219,7 @@ export class PreparationManager {
   }
   private async authorize(ownerId: string, secretHash: string, readonly = false) {
     const state = await (readonly && this.store.snapshot ? this.store.snapshot(ownerId) : this.store.load(ownerId));
-    if (!state || !this.credentialAllowed(ownerId, secretHash) || !state.credentials.some(credential => sameHash(credential.hash, secretHash))) throw new AppError(401, 'Your selections are unavailable. Reload the participant page.');
+    if (!state || !this.credentialAllowed(ownerId, secretHash) || !state.credentials.some(credential => sameHash(credential.hash, secretHash))) throw new AppError(401, 'Your playlist is unavailable. Reload the participant page.');
     return state;
   }
   private view(state: PreparationState): PreparationView {
@@ -290,7 +290,7 @@ export class PreparationManager {
     return this.serial(access.ownerId, async () => {
       const state = await this.store.load(access.ownerId);
       if (!state) return undefined;
-      if (!this.credentialAllowed(access.ownerId, access.secretHash) || !state.credentials.some(item => sameHash(item.hash, access.secretHash))) throw new AppError(401, 'Your selections are unavailable. Reload the participant page.');
+      if (!this.credentialAllowed(access.ownerId, access.secretHash) || !state.credentials.some(item => sameHash(item.hash, access.secretHash))) throw new AppError(401, 'Your playlist is unavailable. Reload the participant page.');
       return state.ownerId;
     });
   }
@@ -564,7 +564,7 @@ export class PreparationManager {
     return result!; // Always reserved (or thrown) here, and `work` never declines.
   }
   /** Automatic play, started by the server rather than a browser: reserves and plays the owner's first
-   * upcoming song exactly as Play first selection would. `available` (the owner still exists) is checked
+   * upcoming song exactly as Play your next pick would. `available` (the owner still exists) is checked
    * on every read; `ready` (the turn is still theirs) only before reserving. Nothing starts for an empty
    * list, a pending review or a song whose source is not connected. Resolves true once it played. */
   playFirstFor(ownerId: string, checks: { available: () => boolean; ready: () => boolean }, work: (selection: SavedSelection, entryId: string) => Promise<string | null>) {
@@ -670,7 +670,7 @@ export class PreparationManager {
     return this.serial(ownerId, async () => {
       let state = await this.store.load(ownerId);
       if (!state) {
-        if (!create) throw new AppError(503, 'Your saved selections could not be read. Nothing was reset.');
+        if (!create) throw new AppError(503, 'Your playlist could not be read. Nothing was reset.');
         state = { schema: 2, ownerId, revision: 0, credentials: [], entries: [], order: [], receipts: [] };
       }
       if (!state.credentials.some(item => sameHash(item.hash, access.secretHash))) {

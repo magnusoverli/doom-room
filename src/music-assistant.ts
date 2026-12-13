@@ -239,7 +239,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
     const own = media.provider_mappings.find(p => p.item_id === media.item_id &&
       (p.provider_instance === media.provider || p.provider_domain === media.provider));
     const others = media.provider_mappings.filter(p => p !== own && p.item_id && (p.provider_instance || p.provider_domain));
-    // Retain concrete mappings for transparent resolution, including saved selections.
+    // Retain concrete mappings for transparent resolution, including songs saved in playlists.
     const result = media.provider === 'library' && others.length ? [] : [media];
     for (const mapping of others) {
       const provider = mapping.provider_instance ?? mapping.provider_domain!;

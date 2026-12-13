@@ -904,7 +904,7 @@ function render() {
     const main = pageFrame('compact', 'home-page');
     const actions = el('div', undefined, 'actions'); actions.append(link('Join room', '/join', 'button'), link('Your music', '/participant'), link('Room display', '/display'), link('Host desk', '/host'));
     main.append(el('h1', productName, 'heading-brand'), el('p', productTagline, 'muted'),
-      el('p', 'Join from your phone, prepare private selections, and take turns playing through Music Assistant. Reveal track details on the shared display when you’re ready.', 'muted'),
+      el('p', 'Join from your phone, build a private playlist, and take turns playing through Music Assistant. Reveal track details on the shared display when you’re ready.', 'muted'),
       actions); content.push(main);
   }
   children(pageContent, ...content);

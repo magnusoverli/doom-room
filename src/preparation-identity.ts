@@ -32,7 +32,7 @@ export class PreparationIdentity {
   private async resolve(key: string, member: string, previous: string) {
     let ownerId: string | undefined;
     try { ownerId = await readBinding(this.directory, key); }
-    catch { throw new AppError(503, 'Your selections could not be loaded. Nothing was reset.'); }
+    catch { throw new AppError(503, 'Your playlist could not be loaded. Nothing was reset.'); }
     if (ownerId) return this.manager.bindParticipant(ownerId, selectionCredential(ownerId, member));
 
     // Adopt only a list proved by its existing private cookie, never by nickname.
