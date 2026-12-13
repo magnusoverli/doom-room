@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import type { z } from 'zod';
-import { stateSchema, type State } from './model.js';
+import { stateSchema, type Room } from './model.js';
 import { durability } from './backup.js';
 import { stage } from './operation.js';
 
@@ -11,7 +11,11 @@ export class PersistenceError extends Error {
   constructor(readonly outcome: 'not-committed' | 'uncertain') { super('Persistent save could not be confirmed.'); }
 }
 
-export interface Store { load(): Promise<State>; save(state: State): Promise<void> }
+export interface Store { load(): Promise<Room>; save(room: Room): Promise<void> }
+
+export function newRoom(): Room {
+  return { id: randomUUID(), revision: 0, turnId: randomUUID(), participants: [], active: [], currentId: null, playback: null };
+}
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
@@ -41,14 +45,15 @@ export async function listDirectory(path: string): Promise<string[]> {
 /** Single-process store. Each commit is an atomic, fsynced replacement, never a partial JSON write. */
 export class FileStore implements Store {
   constructor(private directory: string) {}
-  async load(): Promise<State> {
-    let state: State | undefined;
-    try { state = await readPrivateJson(join(this.directory, 'state.json'), stateSchema, 8 * 1024 * 1024); }
+  async load(): Promise<Room> {
+    try {
+      const state = await readPrivateJson(join(this.directory, 'state.json'), stateSchema, 8 * 1024 * 1024);
+      return state?.room ?? newRoom();
+    }
     catch { throw new Error('Persistent state could not be loaded. Check the data directory; it was not overwritten.'); }
-    return state ?? { schema: 3, room: null };
   }
-  async save(state: State): Promise<void> {
-    await writePrivateJson(this.directory, 'state.json', stateSchema.parse(state));
+  async save(room: Room): Promise<void> {
+    await writePrivateJson(this.directory, 'state.json', stateSchema.parse({ schema: 3, room }));
   }
 }
 

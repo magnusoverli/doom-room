@@ -13,6 +13,7 @@ import type { CatalogueBrowse, CatalogueTrack } from '../../src/model.js';
 import { startMusicAssistantFixture } from '../fixtures/music-assistant.js';
 import { UploadAssets } from '../../src/uploads.js';
 import { fixtureUploadAnalysis } from '../fixtures/uploads.js';
+import { registerListener } from '../fixtures/listeners.js';
 import type { Express } from 'express';
 
 type Remote = Awaited<ReturnType<typeof startMusicAssistantFixture>>;
@@ -43,6 +44,7 @@ export const test = base.extend<{ isolatedApp: { origin: string; musicAssistantO
   remote: Remote; calls: { command: string; args: Record<string, unknown> }[]; setSpeakers: Remote['setSpeakers']; setSchema(schema: number): void;
   /** Connects the fixture Music Assistant and its "Living room" speaker, as a host would in Settings. */
   connect(): Promise<void>;
+  join(nickname: string): Promise<string>;
   addTracks: Remote['addTracks'];
   /** A song's catalogue reference for the participant with this credential. */
   trackFor(credential: string, title?: string): Promise<CatalogueTrack> } }>({
@@ -65,6 +67,7 @@ export const test = base.extend<{ isolatedApp: { origin: string; musicAssistantO
           await manager.save(remote.origin, 'fixture-token', manager.view().revision);
           await manager.selectDestination('sonos:room', manager.view().revision); await adapter.refresh();
         },
+        join: nickname => registerListener(engine, http.users, nickname),
         addTracks: songs => remote.addTracks(songs),
         trackFor: (credential, title) => findSong((kind, value) => engine.browse(credential, kind, value), title) });
     }

@@ -1,3 +1,4 @@
+import { newRoom } from '../src/store.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { DisplayBackground, backgroundSettingsSchema } from '../src/display-background.js';
 import { defaultBackgroundSettings, type BackgroundSnapshot } from '../src/background-settings.js';
-import { AppError, type State, type View } from '../src/model.js';
+import { AppError, type Room, type View } from '../src/model.js';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { createApp } from '../src/http.js';
@@ -119,7 +120,7 @@ test('background API projects saved settings to the display and rejects invalid,
   t.after(() => { closeApp(); adapter.close(); server.closeAllConnections(); server.close(); });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const base = `http://127.0.0.1:${port}`;
-  let state: State = { schema: 3, room: null };
+  let state: Room = newRoom();
   const engine = new Engine({ load: async () => structuredClone(state), save: async next => { state = structuredClone(next); } }, adapter, base);
   await engine.init();
   const { app, close } = createApp(engine, { port, listenHost: '127.0.0.1', guestUrl: base, dataDir }, 'web');

@@ -1,15 +1,16 @@
+import { listeners } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
-import { AppError, stateSchema, type State, type Track } from '../src/model.js';
-import type { Store } from '../src/store.js';
+import { AppError, roomSchema, type Room, type Track } from '../src/model.js';
+import { newRoom, type Store } from '../src/store.js';
 
 class MemoryStore implements Store {
-  state: State = { schema: 3, room: null };
+  state: Room = newRoom();
   saves = 0; fail = false; gate?: Promise<void>;
-  async load() { return stateSchema.parse(structuredClone(this.state)); }
-  async save(state: State) { await this.gate; if (this.fail) throw new Error('disk failure'); this.state = structuredClone(state); this.saves++; }
+  async load() { return roomSchema.parse(structuredClone(this.state)); }
+  async save(state: Room) { await this.gate; if (this.fail) throw new Error('disk failure'); this.state = structuredClone(state); this.saves++; }
 }
 class ObservedAdapter extends FakePlayback {
   id = ''; sample: { elapsed: number; duration: number } | null = { elapsed: 0, duration: 100 };
@@ -21,7 +22,8 @@ class ObservedAdapter extends FakePlayback {
 async function fixture() {
   const store = new MemoryStore(); const adapter = new ObservedAdapter(100);
   const engine = new Engine(store, adapter, 'http://localhost:3000'); await engine.init();
-  const credential = await engine.join('Listener'); const other = await engine.join('Next');
+  const people = listeners(engine);
+  const credential = await people.join('Listener'); const other = await people.join('Next');
   const host = () => engine.view({ kind: 'host' }); const display = () => engine.view({ kind: 'display' });
   const own = () => engine.view({ kind: 'participant', credential });
   await engine.play(credential, host().turnId!, null, 'demo:aurora');

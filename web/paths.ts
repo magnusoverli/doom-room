@@ -3,8 +3,6 @@ const meta = (name: string) => typeof document === 'undefined' ? '' : document.q
 export const ingressBase = () => meta('doom-room-base');
 export const inIngress = () => Boolean(ingressBase());
 export const isPublic = () => meta('doom-room-public') === '1';
-/** The server saw a valid invitation cookie when it sent this page. */
-export const hasOnlineSession = () => meta('doom-room-online-session') === '1';
 export function setGuestOrigin(origin: string) {
   const tag = document.querySelector<HTMLMetaElement>('meta[name="doom-room-guest"]');
   if (tag && tag.content !== origin) { tag.content = origin; document.dispatchEvent(new Event('doom-room-address-changed')); }

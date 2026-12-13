@@ -1,3 +1,4 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -32,7 +33,7 @@ const selected = (n: number): SavedSelection => ({ source: 'music-assistant', so
 const status = (code: number) => (error: unknown) => error instanceof AppError && error.status === code;
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; };
 async function fixture() {
-  const store = new MemoryStore(); const manager = new PreparationManager(store); const owner = await manager.createOwner();
+  const store = new MemoryStore(); const manager = new PreparationManager(store); const owner = await createPlaylist(manager);
   const op = async () => ({ id: randomUUID(), revision: (await manager.read(owner.credential)).revision, issuedAt: Date.now() });
   return { store, manager, owner, op };
 }

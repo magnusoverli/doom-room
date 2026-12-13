@@ -42,10 +42,8 @@ export class UserManager {
   private pending = new Set<Promise<unknown>>();
   private healthy = true;
   private pictures?: UserPictures;
-  private legacy: PreparationIdentity;
   readonly ready: Promise<void>;
   constructor(private directory: string, private preparations: PreparationManager, private engine: Engine, private now = Date.now) {
-    this.legacy = new PreparationIdentity(preparations, directory);
     this.ready = this.load(); void this.ready.catch(() => {});
     engine.attachUsers(token => this.current(token));
     preparations.setCredentialPolicy((ownerId, hash) => this.listCredentialAllowed(ownerId, hash));
@@ -53,6 +51,9 @@ export class UserManager {
   private async load() {
     try { this.state = await readPrivateJson(join(this.directory, 'users.json'), schema, maxUserBytes) ?? this.state; }
     catch { this.healthy = false; throw new AppError(503, 'User profiles could not be loaded. Nothing was reset.'); }
+    // Only old room files can contain unlinked seats. No new ones can appear after startup.
+    const legacy = this.engine.legacyParticipants();
+    if (legacy.length) await this.migrateUsers(legacy);
   }
   private session(token: string) {
     if (!this.healthy || !/^[A-Za-z0-9_-]{43}$/.test(token)) return undefined;
@@ -104,8 +105,6 @@ export class UserManager {
   ensureList(token: string, previous: string) { return this.work('user-playlist', () => this.ensureUserList(token, previous)); }
   setPin(id: string, pin: string, token?: string) { return this.work('user-pin', () => this.setUserPin(id, pin, token)); }
   logout(token: string) { return this.work('user-logout', () => this.logoutUser(token)); }
-  /** Cheap when nothing needs migrating; HTTP calls this before every API request. */
-  migrate() { return this.engine.hasLegacyParticipants() ? this.work('user-migration', () => this.migrateUsers()) : this.ready; }
   deleteUser(id: string, removeUploads: (ownerId: string) => Promise<void>) { return this.work('user-delete', () => this.deleteUserData(id, removeUploads)); }
   private async save(state: typeof this.state) {
     this.check();
@@ -118,34 +117,31 @@ export class UserManager {
     return !user || (!user.pin && user.legacyListHashes.includes(hash)) || user.sessions.some(session => session.expires > this.now() && session.preparationHash === hash);
   }
   /** Upgrade persisted membership by its private binding, never by display name. Idempotent after a crash. */
-  private async migrateUsers() {
-    await this.ready;
-    if (!this.engine.hasLegacyParticipants()) return;
-    await this.queue.run(async () => {
-      this.check(); const state = structuredClone(this.state); const links: { participantId: string; userId: string }[] = [];
-      for (const person of this.engine.identityParticipants().filter(person => !person.userId)) {
-        let user = state.users.find(user => user.id === person.id);
+  private async migrateUsers(legacy: ReturnType<Engine['legacyParticipants']>) {
+    this.check(); const state = structuredClone(this.state); const links: { participantId: string; userId: string }[] = [];
+    for (const person of legacy) {
+      let user = state.users.find(user => user.id === person.id);
+      if (!user) {
+        let ownerId: string | undefined;
+        try { ownerId = await readBinding(this.directory, person.credentialHash); }
+        catch { throw new AppError(503, 'Existing user binding could not be loaded. Nothing was reset.'); }
+        if (this.state.deleted.some(user => user.id === person.id || ownerId && user.ownerId === ownerId)) throw new AppError(409, 'This legacy participant belongs to a deleted user. Remove their listening-order seat.');
+        user = ownerId ? state.users.find(user => user.ownerId === ownerId) : undefined;
         if (!user) {
-          let ownerId: string | undefined;
-          try { ownerId = await readBinding(this.directory, person.credentialHash); }
-          catch { throw new AppError(503, 'Existing user binding could not be loaded. Nothing was reset.'); }
-          if (this.state.deleted.some(user => user.id === person.id || ownerId && user.ownerId === ownerId)) throw new AppError(409, 'This legacy participant belongs to a deleted user. Remove their listening-order seat.');
-          user = ownerId ? state.users.find(user => user.ownerId === ownerId) : undefined;
-          if (!user) {
-            const list = ownerId ? await new PreparationFileStore(this.directory).load(ownerId) : null;
-            if (ownerId && !list) throw new AppError(503, 'An existing playlist is missing. Restore its data before continuing.');
-            user = { id: person.id, nickname: person.nickname, ownerId, pin: null, version: 0,
-              sessions: [{ hash: person.credentialHash, expires: this.now() + lifetime }],
-              legacyListHashes: list?.credentials.map(item => item.hash) ?? [], failures: 0, blockedUntil: 0 };
-            state.users.push(user);
-          } else if (!user.pin && !user.sessions.some(session => session.hash === person.credentialHash)) {
-            user.sessions.push({ hash: person.credentialHash, expires: this.now() + lifetime });
-          }
+          const list = ownerId ? await new PreparationFileStore(this.directory).load(ownerId) : null;
+          if (ownerId && !list) throw new AppError(503, 'An existing playlist is missing. Restore its data before continuing.');
+          user = { id: person.id, nickname: person.nickname, ownerId, pin: null, version: 0,
+            sessions: [{ hash: person.credentialHash, expires: this.now() + lifetime }],
+            legacyListHashes: list?.credentials.map(item => item.hash) ?? [], failures: 0, blockedUntil: 0 };
+          state.users.push(user);
+        } else if (!user.pin && !user.sessions.some(session => session.hash === person.credentialHash)) {
+          user.sessions.push({ hash: person.credentialHash, expires: this.now() + lifetime });
         }
-        links.push({ participantId: person.id, userId: user.id });
       }
-      if (links.length) { await this.save(state); await this.engine.linkUsers(links); }
-    });
+      links.push({ participantId: person.id, userId: user.id });
+    }
+    await this.save(state);
+    await this.engine.linkUsers(links);
   }
   private async derive(pin: string, salt: string): Promise<Buffer> {
     pinSchema.parse(pin);
@@ -233,7 +229,8 @@ export class UserManager {
       const state = structuredClone(this.state); const user = state.users.find(user => user.id === current.id)!;
       let credential: string;
       if (!user.ownerId) {
-        const owner = await this.legacy.ensure(token, previous); user.ownerId = owner.view.ownerId; credential = owner.credential;
+        const owner = await new PreparationIdentity(this.preparations, this.directory).ensure(token, previous);
+        user.ownerId = owner.view.ownerId; credential = owner.credential;
         if (state.users.some(other => other.id !== user.id && other.ownerId === user.ownerId)) throw new AppError(409, 'This playlist already belongs to an existing user. Select that user to continue.');
       } else credential = selectionCredential(user.ownerId, token);
       const session = user.sessions.find(session => session.hash === digest(token))!;

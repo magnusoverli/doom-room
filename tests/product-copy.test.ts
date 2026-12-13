@@ -34,7 +34,6 @@ test('installation, browser and draft identities use the Doom Room names', () =>
   assert.ok(read('src/preparation-http.ts').includes("const cookieName = 'doom_room_preparation'"));
   assert.ok(read('src/ma-authorization.ts').includes("const cookieName = 'doom_room_ma_login'"));
   assert.ok(read('src/browser-speakers.ts').includes("export const speakerCookie = 'doom_room_browser_speaker'"));
-  assert.ok(read('src/public-listener.ts').includes("const cookieName = '__Host-doom_room_online'"));
   assert.ok(read('web/preparation-controller.ts').includes('doom-room.preparation-pending.v1.'));
   assert.ok(read('web/upload-panel.ts').includes('doom-room.upload-draft.v1.'));
   assert.ok(read('web/record-labels.ts').includes('doom-room.public-record-labels.v1'));

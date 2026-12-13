@@ -3,7 +3,7 @@ import { test, catalogueTrack, fixtureSong } from './app-fixture';
 
 test('host progress respects reveal, unavailable positions and stable keyboard controls across live updates', async ({ page, isolatedApp }) => {
   const { engine } = isolatedApp; await isolatedApp.connect(); isolatedApp.addTracks([{ title: 'Second fixture pick' }]);
-  const credential = await engine.join('A very long participant display name'); await engine.join('Sam');
+  const credential = await isolatedApp.join('A very long participant display name'); await isolatedApp.join('Sam');
   const turn = engine.view({ kind: 'host' }).turnId!;
   await engine.play(credential, turn, null, (await isolatedApp.trackFor(credential)).id); const id = engine.view({ kind: 'host' }).hostPlayback!.id;
   await page.goto('/host');
@@ -65,7 +65,7 @@ test('host progress respects reveal, unavailable positions and stable keyboard c
 test('confirmed host stop shows pending feedback, keeps the turn and synchronizes the participant and display', async ({ page, context, isolatedApp }) => {
   await isolatedApp.connect();
   const joined = await (await page.request.post('/api/participant/join', { data: { pin: '1234', nickname: 'Magnus' }, headers: { Origin: isolatedApp.origin } })).json();
-  await isolatedApp.engine.join('Sam');
+  await isolatedApp.join('Sam');
   const track = await catalogueTrack(page.request, isolatedApp.origin);
   const response = await page.request.post('/api/participant/play', { data: { turnId: joined.turnId, previousPlaybackId: null, trackId: track.id }, headers: { Origin: isolatedApp.origin } });
   expect(response.ok()).toBe(true); const playing = await response.json();
@@ -92,7 +92,7 @@ test('confirmed host stop shows pending feedback, keeps the turn and synchronize
 });
 
 test('host stop failures and lost acknowledgements reconcile through reads without retrying the command', async ({ page, context, isolatedApp }) => {
-  await isolatedApp.connect(); const credential = await isolatedApp.engine.join('Magnus');
+  await isolatedApp.connect(); const credential = await isolatedApp.join('Magnus');
   const turn = isolatedApp.engine.view({ kind: 'host' }).turnId!;
   await isolatedApp.engine.play(credential, turn, null, (await isolatedApp.trackFor(credential)).id); await page.goto('/host');
   let requests = 0;

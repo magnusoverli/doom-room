@@ -33,7 +33,7 @@ Use **Reconnect Music Assistant** to renew authorization for the same server whi
 ## Guest and display access
 
 - **All menu pages:** stay on the address you opened, including Home Assistant Ingress. Your music and Room display do not require a separate network address when opened from the menu.
-- **Invitations and QR codes:** use the separate guest address, without Home Assistant accounts. By default the LAN address is detected automatically. Optional **Online invitations** use a stable HTTPS address and private invitation link through the bundled Tailscale Funnel connector.
+- **Invitations and QR codes:** guests do not need Home Assistant accounts. By default the LAN address is detected automatically. Optional **Online invitations** use a stable HTTPS address through Tailscale Funnel. Anyone who reaches it can see the room and user directory and join. Guests can bookmark the link.
 
 Supervisor supplies LAN-address and published-port suggestions. Choose a stable address in Settings if several interfaces are available. Phones and the display must be able to reach that address; isolated guest Wi-Fi may block it. Home Assistant remote access does not automatically expose the guest port.
 

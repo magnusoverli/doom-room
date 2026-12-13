@@ -43,12 +43,12 @@ test('the current playback keeps its sticker through refresh/reconnect and a ren
 test('shuffle history survives browser reloads and new event identities without storing names or music metadata', () => {
   const saved = storage(); const seen = new Set<string>();
   for (let i = 0; i < recordLabels.length; i++) {
-    const label = new RecordLabelDeck(saved, () => .25).label(`session-${i}:turn:playback:person`, 'Private nickname <img src=x> $&');
+    const label = new RecordLabelDeck(saved, () => .25).label(`room-${i}:turn:playback:person`, 'Private nickname <img src=x> $&');
     assert.ok(!seen.has(label.caption)); seen.add(label.caption);
   }
   const raw = saved.getItem(recordLabelStorageKey)!;
   assert.ok(raw.length < 4096); assert.ok(!raw.includes('Private nickname')); assert.ok(!raw.includes('img src')); assert.ok(!raw.includes('caption'));
-  assert.deepEqual(new RecordLabelDeck(saved).label('session-179:turn:playback:person', '$& <svg>'), { owner: '$& <svg>', caption: [...seen].at(-1) });
+  assert.deepEqual(new RecordLabelDeck(saved).label('room-179:turn:playback:person', '$& <svg>'), { owner: '$& <svg>', caption: [...seen].at(-1) });
 });
 
 test('blocked or malformed browser storage falls back safely without breaking the display', () => {

@@ -1,3 +1,4 @@
+import { listeners } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
@@ -5,23 +6,24 @@ import { join } from 'node:path';
 import { Engine } from '../src/engine.js';
 import type { PlaybackAdapter } from '../src/playback.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
-import { FileStore, type Store } from '../src/store.js';
-import { AppError, type State, type CatalogueProvider, type CatalogueTrack, type CatalogueBrowse } from '../src/model.js';
+import { newRoom, FileStore, type Store } from '../src/store.js';
+import { AppError, type Room, type CatalogueProvider, type CatalogueTrack, type CatalogueBrowse } from '../src/model.js';
 
 class MemoryStore implements Store {
-  state: State = { schema: 3, room: null };
+  state: Room = newRoom();
   fail = false;
   async load() { return structuredClone(this.state); }
-  async save(state: State) { if (this.fail) throw new Error(); this.state = structuredClone(state); }
+  async save(state: Room) { if (this.fail) throw new Error(); this.state = structuredClone(state); }
 }
 async function fixture(catalogue?: CatalogueProvider) {
   const store = new MemoryStore(); const adapter = new FakePlayback(3600);
   const engine = new Engine(store, adapter, 'http://localhost:3000', catalogue); await engine.init();
   const host = () => engine.view({ kind: 'host' });
-  const alex = await engine.join('Alex'); const sam = await engine.join('Sam');
+  const people = listeners(engine);
+  const alex = await people.join('Alex'); const sam = await people.join('Sam');
   const participant = (credential: string) => engine.view({ kind: 'participant', credential });
   const display = () => engine.view({ kind: 'display' });
-  return { engine, adapter, store, host, alex, sam, participant, display };
+  return { engine, people, adapter, store, host, alex, sam, participant, display };
 }
 const status = (code: number) => (error: unknown) => error instanceof AppError && error.status === code;
 
@@ -210,7 +212,7 @@ test('pause, explicit stop, and stale playback completion never advance', async 
 
 test('giving the turn jumps in place, stops once and rejects stale actions and completions', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
-  const third = await f.engine.join('Jordan'); await f.engine.join('Taylor');
+  const third = await f.people.join('Jordan'); await f.people.join('Taylor');
   const jordan = f.participant(third).me!.id;
   const before = f.host();
   await f.engine.play(f.alex, before.turnId!, null, 'demo:aurora');
@@ -233,7 +235,7 @@ test('giving the turn jumps in place, stops once and rejects stale actions and c
 
 test('paused seats keep their places but do not count towards turns, including after reorder and removal', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
-  const jordan = await f.engine.join('Jordan');
+  const jordan = await f.people.join('Jordan');
   const sam = f.participant(f.sam).me!.id;
   await f.engine.play(f.alex, f.host().turnId!, null, 'demo:aurora');
   const before = f.host();
@@ -272,7 +274,7 @@ test('pausing the last listener survives restart; resuming or joining gives a tu
   await engine.manageTurn(sam, 'resume', host().turnId!, host().revision);
   assert.equal(host().current?.id, sam); assert.equal(host().hostPlayback, null);
   await engine.manageTurn(sam, 'pause', host().turnId!, host().revision);
-  await engine.join('Jordan');
+  await listeners(engine).join('Jordan');
   assert.equal(host().current?.nickname, 'Jordan'); assert.equal(host().next?.nickname, 'Jordan');
 });
 
@@ -290,7 +292,7 @@ test('an unsuccessful stop does not give away or pause the current turn', async 
 test('late joins and reordering preserve current; removal chooses a deterministic successor', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   const turn = f.host().turnId!;
-  await f.engine.join('Jordan');
+  await f.people.join('Jordan');
   assert.deepEqual(f.host().active!.map(person => person.nickname), ['Alex', 'Sam', 'Jordan']);
   assert.equal(f.host().current!.nickname, 'Alex'); assert.equal(f.host().turnId, turn);
   const ids = f.host().active!.map(p => p.id).reverse();
@@ -301,19 +303,19 @@ test('late joins and reordering preserve current; removal chooses a deterministi
   assert.equal(f.host().current!.nickname, successor);
   for (const p of [...f.host().active!]) await f.engine.remove(p.id, f.host().revision);
   assert.equal(f.host().current, null); assert.equal(f.host().next, null);
-  await f.engine.join('New arrival');
+  await f.people.join('New arrival');
   assert.equal(f.host().current!.nickname, 'New arrival');
 });
 
 test('rejoin preserves identity; removal revokes membership but leaves the display open', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   const original = f.participant(f.alex).me!.id;
-  await f.engine.join('Changed', f.alex);
+  await f.engine.joinUser(original, f.alex);
   assert.equal(f.participant(f.alex).me!.id, original); assert.equal(f.host().active!.length, 2);
   await f.engine.remove(original, f.host().revision);
   assert.throws(() => f.participant(f.alex), status(401)); assert.doesNotThrow(f.display);
-  const replacement = await f.engine.join('Alex', f.alex); assert.notEqual(replacement, f.alex);
-  assert.notEqual(f.participant(replacement).me!.id, original);
+  await f.engine.joinUser(original, f.alex);
+  assert.equal(f.participant(f.alex).me!.id, original);
 });
 
 test('unsupported tracks and invalid requests preserve state; uncertain connectivity blocks mutations', async t => {
@@ -345,7 +347,7 @@ test('a reservation rejected after slow resolution releases only the prepared se
   f.adapter.play = async () => { plays++; };
   t.after(() => release());
   const playing = assert.rejects(f.engine.play(f.alex, f.host().turnId!, null, 'demo:aurora'), status(503));
-  await resolving; f.store.fail = true; await assert.rejects(f.engine.join('Storage failure'), status(503));
+  await resolving; f.store.fail = true; await assert.rejects(f.people.join('Storage failure'), status(503));
   release(); await playing; assert.equal(discarded, 1); assert.equal(plays, 0);
 });
 
@@ -356,7 +358,7 @@ test('restart restores membership/order, but not playback, reveal, or old action
   const id = f.participant(f.alex).ownPlayback!.id; await f.engine.reveal(f.alex, turn, id);
   f.adapter.close();
   const adapter = new FakePlayback(); t.after(() => adapter.close());
-  const recovered = new Engine(f.store, adapter, 'http://localhost:3000'); await recovered.init();
+  const recovered = new Engine(f.store, adapter, 'http://localhost:3000'); await recovered.init(); f.people.attach(recovered);
   assert.equal(recovered.view({ kind: 'participant', credential: f.alex }).me!.nickname, 'Alex');
   assert.equal(recovered.view({ kind: 'host' }).current!.nickname, 'Alex');
   assert.equal(recovered.view({ kind: 'participant', credential: f.alex }).ownPlayback, null);
@@ -366,7 +368,7 @@ test('restart restores membership/order, but not playback, reveal, or old action
 
 test('file store persists privately and refuses to overwrite malformed saved state', async () => {
   const directory = await mkdtemp('/tmp/opencode/doom-room-store-'); const store = new FileStore(directory);
-  const state: State = { schema: 3, room: null }; await store.save(state);
+  const state: Room = newRoom(); await store.save(state);
   assert.deepEqual(await store.load(), state);
   assert.equal((await stat(join(directory, 'state.json'))).mode & 0o777, 0o600);
   await writeFile(join(directory, 'state.json'), 'broken json');
@@ -395,12 +397,13 @@ test('actual demo completion stops and advances the authoritative engine once', 
   await f.engine.complete(id); assert.equal(f.host().current!.nickname, 'Sam');
 });
 
-test('stable room links and membership survive restart without invitation expiry', async t => {
+test('stable room links and membership survive restart', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   const adapter = new FakePlayback(); t.after(() => adapter.close());
   const engine = new Engine(f.store, adapter, 'http://localhost:3000'); await engine.init();
-  await engine.join('Jordan');
-  assert.equal(await engine.join('Alex', f.alex), f.alex);
+  f.people.attach(engine);
+  await engine.joinUser(f.participant(f.alex).me!.id, f.alex);
+  assert.equal(engine.view({ kind: 'host' }).active!.length, 2);
   assert.equal(engine.view({ kind: 'host' }).joinUrl, 'http://localhost:3000/join');
   assert.equal(engine.view({ kind: 'host' }).displayUrl, 'http://localhost:3000/display');
 });
@@ -408,7 +411,7 @@ test('stable room links and membership survive restart without invitation expiry
 test('stale host mutations are rejected after a room change', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   const oldRevision = f.host().revision;
-  await f.engine.join('Jordan');
+  await f.people.join('Jordan');
   assert.ok(f.host().revision > oldRevision);
   await assert.rejects(f.engine.remove(f.host().current!.id, oldRevision), status(409));
   assert.equal(f.host().active!.length, 3);
@@ -477,7 +480,7 @@ test('role-filtered rotation positions stay authoritative through wrapping, reor
   await f.engine.reorder(f.host().active!.map(p => p.id).reverse(), f.host().revision);
   assert.equal(f.host().current!.id, current); assert.equal(f.host().turnId, turn);
   assert.equal(f.participant(f.sam).position!.seat, 1);
-  const jordan = await f.engine.join('Jordan');
+  const jordan = await f.people.join('Jordan');
   assert.deepEqual(f.participant(jordan).position, { seat: 3, total: 3, turnsUntil: 2 });
   assert.ok(f.display().rotation!.some(p => p.nickname === 'Jordan'));
   await f.engine.reorder([f.participant(f.sam).me!.id, f.participant(jordan).me!.id, f.participant(f.alex).me!.id], f.host().revision);
@@ -493,7 +496,7 @@ test('role-filtered rotation positions stay authoritative through wrapping, reor
 test('empty persistent rooms and single-person circles have a valid first turn without host startup', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());
   for (const person of f.host().active!) await f.engine.remove(person.id, f.host().revision);
-  const person = await f.engine.join('Solo');
+  const person = await f.people.join('Solo');
   assert.deepEqual(f.participant(person).position, { seat: 1, total: 1, turnsUntil: 0 });
   await f.engine.advance(f.host().turnId!);
   assert.equal(f.participant(person).position!.turnsUntil, 0);
@@ -511,7 +514,7 @@ test('playback-only changes stay in memory without a disk write, and views carry
   assert.equal(f.participant(f.alex).ownPlayback!.revealed, true);
   await f.engine.advance(turn);
   assert.equal(saves, 1, 'A turn change is durable and written once.');
-  assert.equal(f.store.state.room!.currentId, f.host().current!.id);
+  assert.equal(f.store.state.currentId, f.host().current!.id);
   // Revisions are only comparable within one run: a restart reports another epoch.
   for (const view of [f.host(), f.display(), f.participant(f.sam)]) assert.equal(view.epoch, f.engine.epoch);
   assert.equal(f.engine.listeningOrder().epoch, f.engine.epoch);

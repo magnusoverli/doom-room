@@ -1,3 +1,4 @@
+import { registerListener } from './fixtures/listeners.js';
 import { findTrack } from './fixtures/find-track.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,9 +30,9 @@ async function fixture() {
   const engine = new Engine(new FileStore(dir), adapter, origin, manager); await engine.init();
   await adapter.refresh();
   const host = () => engine.view({ kind: 'host' });
-  const alex = await engine.join('Alex'); const sam = await engine.join('Sam');
   const http = createApp(engine, { port, guestUrl: origin, listenHost: '127.0.0.1', dataDir: dir }, 'web', manager);
   server.on('request', http.app);
+  const alex = await registerListener(engine, http.users, 'Alex'); const sam = await registerListener(engine, http.users, 'Sam');
   const request = (path: string, credential?: string, role = 'participant', data?: unknown) => fetch(`${origin}${path}`, {
     method: data === undefined ? 'GET' : 'POST', headers: { ...(credential ? { Cookie: `doom_room_${role}=${credential}` } : {}), ...(data === undefined ? {} : { Origin: origin, 'Content-Type': 'application/json' }) },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),

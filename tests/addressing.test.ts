@@ -1,3 +1,4 @@
+import { registerListener } from './fixtures/listeners.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
@@ -29,7 +30,7 @@ async function fixture(t: TestContext) {
     const response = await request(path, data, base); assert.equal(response.status, 200, await response.clone().text()); return response.json() as Promise<AddressingView>;
   }
   const connect = () => manager.save(remote.origin, 'fixture-token', manager.view().revision);
-  return { remote, directory, manager, store, engine, origin, alternate, request, json, connect, close: http.close };
+  return { remote, directory, manager, store, engine, users: http.users, origin, alternate, request, json, connect, close: http.close };
 }
 
 test('application origins and LAN setup candidates reject unsafe/ambiguous addresses, arbitrary DNS hosts and public peers', () => {
@@ -40,9 +41,9 @@ test('application origins and LAN setup candidates reject unsafe/ambiguous addre
   assert.equal(setupHostAllowed('192.168.1.2:3000', '8.8.8.8'), false);
 });
 
-test('unknown LAN hosts get scoped setup only; explicit guest selection updates links durably without session or credential changes', async t => {
+test('unknown LAN hosts get scoped setup only; explicit guest selection updates links durably without room or credential changes', async t => {
   const f = await fixture(t); const before = f.engine.view({ kind: 'host' });
-  await f.engine.join('Listener');
+  await registerListener(f.engine, f.users, 'Listener');
   const joined = f.engine.view({ kind: 'host' });
   assert.equal((await f.request('/api/host/state', undefined, f.alternate)).status, 403);
   assert.equal((await f.request('/host', undefined, f.alternate)).url, f.alternate + '/host/settings');

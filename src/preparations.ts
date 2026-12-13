@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -186,7 +186,6 @@ function identity(credential: string) {
   if (extra !== undefined || !id.validate(ownerId) || !secret || !/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new AppError(401, 'Your selections are unavailable. Reload the participant page.');
   return { ownerId: ownerId!, secretHash: hash(credential) };
 }
-const newCredential = (ownerId: string) => `${ownerId}.${randomBytes(32).toString('base64url')}`;
 const fingerprint = (selection: SavedSelection) => hash(JSON.stringify(selection.source === 'demo'
   ? ['demo', selection.trackId] : selection.source === 'upload' ? ['upload', selection.sha256 ?? selection.assetId] : ['music-assistant', selection.sourceBindingId, selection.recording]));
 
@@ -280,12 +279,6 @@ export class PreparationManager {
       if (!shared) { shared = this.view(state); freezeSnapshot(shared); }
       return shared;
     });
-  }
-  async createOwner() {
-    const ownerId = randomUUID(); const credential = newCredential(ownerId);
-    const state: PreparationState = { schema: 2, ownerId, revision: 0,
-      credentials: [{ hash: hash(credential), createdAt: this.now() }], entries: [], order: [], receipts: [] };
-    await this.save(state); return { credential, view: this.view(state) };
   }
   async read(credential: string): Promise<PreparationView> {
     const access = identity(credential); return this.serial(access.ownerId, async () => this.view(await this.authorize(access.ownerId, access.secretHash, true)));

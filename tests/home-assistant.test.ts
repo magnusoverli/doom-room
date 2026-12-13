@@ -243,7 +243,8 @@ test('backup barrier drains nested writes, freezes consistent snapshots, and res
     assert.equal((await new IntegrationFileStore(restored).load()).revision, 0);
     await assert.rejects(readFile(join(restored, 'state.json')), { code: 'ENOENT' });
   } finally { durability.thaw(); }
-  await later; assert.equal(written, true); assert.equal((await new FileStore(dir).load()).schema, 3);
+  await later; assert.equal(written, true); assert.deepEqual(JSON.parse(await readFile(join(dir, 'state.json'), 'utf8')), { schema: 3, room: null });
+  assert.deepEqual((await new FileStore(dir).load()).participants, []);
   const barrier = new DurabilityBarrier(); let finish!: () => void;
   const longWrite = barrier.run(() => new Promise<void>(resolve => { finish = resolve; }));
   await assert.rejects(barrier.freeze(10), /still running/); assert.equal(barrier.paused, false); finish(); await longWrite;

@@ -1,3 +1,4 @@
+import { listeners, createPlaylist } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ const selected = (number = 1): SavedSelection => ({ source: 'music-assistant', s
     artworkId: `image:${'a'.repeat(64)}`, artistArtworkId: `image:${'b'.repeat(64)}` } });
 async function fixture(store: PreparationStore = new MemoryStore()) {
   let now = 1_800_000_000_000;
-  const manager = new PreparationManager(store, () => now); const owner = await manager.createOwner();
+  const manager = new PreparationManager(store, () => now); const owner = await createPlaylist(manager);
   const op = async (): Promise<PreparationOperation> => ({ id: randomUUID(), revision: (await manager.read(owner.credential)).revision, issuedAt: now });
   return { store, manager, owner, op, now: () => now, advance(ms: number) { now += ms; },
     add: async (number = 1) => manager.add(owner.credential, await op(), selected(number)) };
@@ -100,7 +101,7 @@ test('removal is reversible without dropping source identity and foreign/missing
   const restored = await f.manager.restore(f.owner.credential, await f.op(), first.entryId, second.entryId);
   assert.deepEqual(restored.view.upcoming.map(item => item.id), [first.entryId, second.entryId]); assert.equal(restored.view.removed.length, 0);
   assert.deepEqual(await f.manager.selection(f.owner.credential, first.entryId), selected());
-  const other = await f.manager.createOwner(); const otherEntry = await f.manager.add(other.credential, { id: randomUUID(), revision: 0, issuedAt: f.now() }, selected(3));
+  const other = await createPlaylist(f.manager); const otherEntry = await f.manager.add(other.credential, { id: randomUUID(), revision: 0, issuedAt: f.now() }, selected(3));
   await assert.rejects(f.manager.move(f.owner.credential, await f.op(), first.entryId, otherEntry.entryId), status(404));
   await assert.rejects(f.manager.remove(other.credential, { id: randomUUID(), revision: otherEntry.view.revision, issuedAt: f.now() }, first.entryId), status(404));
 });
@@ -134,7 +135,7 @@ test('durable descriptors have no browse expiry and different source bindings ar
 });
 
 test('private owner events disclose nothing to another owner and disconnected listeners cannot break saves', async () => {
-  const f = await fixture(); const other = await f.manager.createOwner(); const ownerEvents: unknown[] = []; const otherEvents: unknown[] = [];
+  const f = await fixture(); const other = await createPlaylist(f.manager); const ownerEvents: unknown[] = []; const otherEvents: unknown[] = [];
   const off = await f.manager.subscribe(f.owner.credential, view => ownerEvents.push(view));
   const offOther = await f.manager.subscribe(other.credential, view => otherEvents.push(view));
   const offBroken = await f.manager.subscribe(f.owner.credential, () => { throw new Error('Disconnected'); });
@@ -155,7 +156,7 @@ test('read access requires the private owner secret, never a nickname or owner I
 test('list fanout shares immutable owner projections and refreshes availability and revocation without a revision change', async () => {
   let available = true; let allowed = true;
   const manager = new PreparationManager(new MemoryStore(), Date.now, () => available);
-  const owner = await manager.createOwner(); const other = await manager.createOwner();
+  const owner = await createPlaylist(manager); const other = await createPlaylist(manager);
   const one: (PreparationView | null)[] = []; const two: typeof one = []; const foreign: typeof one = [];
   const off = await manager.subscribe(owner.credential, view => { one.push(view); if (view) view.upcoming.length = 0; });
   const offTwo = await manager.subscribe(owner.credential, view => two.push(view));
@@ -222,16 +223,16 @@ test('old edits expire instead of being replayed after their deduplication windo
 
 test('corrupt/mismatched/oversized preparation files fail closed and never overwrite another owner or unrelated app state', async () => {
   const dir = await mkdtemp('/tmp/opencode/doom-room-preparation-corrupt-'); const store = new PreparationFileStore(dir); const f = await fixture(store); await f.add();
-  const other = await f.manager.createOwner(); const filename = join(dir, 'preparations', `${f.owner.view.ownerId}.json`);
+  const other = await createPlaylist(f.manager); const filename = join(dir, 'preparations', `${f.owner.view.ownerId}.json`);
   const initial = await readFile(filename, 'utf8');
-  await writeFile(join(dir, 'state.json'), 'Unrelated existing event state');
+  await writeFile(join(dir, 'state.json'), 'Unrelated existing room data');
   for (const bad of ['broken json', JSON.stringify({ ...JSON.parse(initial), schema: 3 }), JSON.stringify({ ...JSON.parse(initial), ownerId: randomUUID() })]) {
     await writeFile(filename, bad); await assert.rejects(f.manager.read(f.owner.credential), status(503)); assert.equal(await readFile(filename, 'utf8'), bad);
     assert.equal((await f.manager.read(other.credential)).ownerId, other.view.ownerId);
   }
   const file = await open(filename, 'w'); await file.truncate(32 * 1024 * 1024 + 1); await file.close();
   await assert.rejects(f.manager.read(f.owner.credential), status(503)); assert.equal((await stat(filename)).size, 32 * 1024 * 1024 + 1);
-  assert.equal(await readFile(join(dir, 'state.json'), 'utf8'), 'Unrelated existing event state');
+  assert.equal(await readFile(join(dir, 'state.json'), 'utf8'), 'Unrelated existing room data');
   await assert.rejects(store.load('../state'), status(400));
 });
 
@@ -280,7 +281,8 @@ test('preparation edits and save failures do not touch a running engine, its tur
   const dir = await mkdtemp('/tmp/opencode/doom-room-preparation-isolation-'); const adapter = new FakePlayback(3600); t.after(() => adapter.close());
   let controls = 0; const control = adapter.control.bind(adapter); adapter.control = async action => { controls++; await control(action); };
   const engine = new Engine(new FileStore(dir), adapter, 'http://localhost:3000'); await engine.init();
-  const member = await engine.join('Alex');
+  const people = listeners(engine);
+  const member = await people.join('Alex');
   await engine.play(member, engine.view({ kind: 'host' }).turnId!, null, 'demo:aurora');
   let current = engine.view({ kind: 'participant', credential: member }); await engine.reveal(member, current.turnId!, current.ownPlayback!.id);
   current = engine.view({ kind: 'participant', credential: member }); const controlCount = controls; let engineEvents = 0; engine.on('change', () => engineEvents++);
@@ -478,7 +480,7 @@ test('uploaded replacement capture errors, revision conflicts and failed saves k
   const retry = await f.manager.replaceCaptured(f.owner.credential, operation, old.entryId, 'new-upload', async () => { throw Error('Must not recapture'); });
   assert.equal(retry.replayed, true); assert.equal(retry.view.upcoming.length, 1); assert.equal(retry.view.removed.length, 1);
   await assert.rejects(f.manager.replaceCaptured(f.owner.credential, operation, old.entryId, 'different-upload', async () => next), status(409));
-  const other = await f.manager.createOwner();
+  const other = await createPlaylist(f.manager);
   await assert.rejects(f.manager.replaceCaptured(other.credential, { ...await f.op(), revision: 0 }, retry.entryId, 'new-upload', async () => uploaded(3)), status(404));
   let release!: (selection: SavedSelection) => void; let entered!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });

@@ -1,3 +1,4 @@
+import { newRoom } from '../src/store.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
@@ -18,7 +19,7 @@ import { exactFunnel, funnelTarget } from '../src/tailscale.js';
 import { createApp } from '../src/http.js';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
-import type { State } from '../src/model.js';
+import type { Room } from '../src/model.js';
 
 const gate = <T = void>() => {
   let resolve!: (value: T) => void;
@@ -85,7 +86,7 @@ test('compiled JSON routes match runtime schema outputs and errors for nested re
 test('real room routes compile at registration and preserve strict validation and revision guards', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'doom-room-modern-http-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const adapter = new FakePlayback(); let state: State = { schema: 3, room: null };
+  const adapter = new FakePlayback(); let state: Room = newRoom();
   const engine = new Engine({ load: async () => structuredClone(state), save: async value => { state = structuredClone(value); } }, adapter, 'http://localhost:3000');
   t.after(() => adapter.close()); await engine.init();
   const server = createServer(); t.after(() => { server.closeAllConnections(); server.close(); });

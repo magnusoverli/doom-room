@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2.1.16] — 2026-12-13
+
+- **Online access changes on upgrade.** If **Online invitations** is enabled, anyone who reaches the public address can see the display, participant names and pictures, and join. This includes previously shared links. Turn off **Online invitations** in Home Assistant before updating if you want to keep access local.
+- Bookmark the guest address or scan the QR code to return without renewing an invitation every seven days. Existing playlists still require a remembered sign-in or PIN. Host controls remain off the public address.
+- On **Host desk**, select a participant to **Give turn**, **Pause turns** or **Resume turns** without changing the listening order. Paused turns survive restarts.
+- Playback progress now appears as a smooth line. The current participant can still click, tap or drag it to seek.
+
+The room, listening order and private playlists are retained. No manual data migration is required.
+
 ## [2.1.15] — 2026-12-13
 
 - Reduce gaps in both automatic playback modes by letting Music Assistant prepare one upcoming catalogue song. Doom Room updates the turn, current song and reveal status together when the next song starts.

@@ -185,22 +185,21 @@ test('a dropped stream releases its lease for reconnection without taking over t
   assert.equal(f.auth.length, 2); assert.equal(f.commands.length, 0); assert.equal(f.speakers.status(f.input.id, owner, f.context).connected, true);
 });
 
-test('public websocket upgrades require both invitation and device grants; losing the invitation closes audio', async t => {
+test('public websocket upgrades require the device cookie; disabling online access closes audio', async t => {
   const f = await fixture(t); const gateway = await listen(t);
-  let valid = true; const online = { origin: 'https://room.ts.net', authorized: (grant: string) => valid && grant === 'fixture-grant' } as OnlineAccess;
-  const context: SpeakerContext = { kind: 'public', origin: online.origin!, base: '', valid: () => valid };
+  let valid = true; const online = { get origin() { return valid ? 'https://room.ts.net' : undefined; } } as OnlineAccess;
+  const context: SpeakerContext = { kind: 'public', origin: online.origin!, base: '', valid: () => Boolean(online.origin) };
   const input = { ...registration(), clientId: randomBytes(32).toString('base64url') }; assert.equal(f.speakers.register(input, owner, context).active, true);
   f.speakers.attach(gateway.server, req => speakerContext(req, 'public', f.local.url, f.local.port, online));
   const connect = (cookie: string) => {
     const ws = new WebSocket(gateway.url.replace('http:', 'ws:') + '/api/browser-speaker/socket?id=' + input.id,
-      { headers: { Host: 'room.ts.net', Origin: online.origin!, Cookie: cookie } });
+      { headers: { Host: 'room.ts.net', Origin: context.origin, Cookie: cookie } });
     t.after(() => ws.terminate()); return ws;
   };
-  await assert.rejects(once(connect(`doom_room_browser_speaker=${owner}`), 'open'), /403/);
-  await assert.rejects(once(connect('__Host-doom_room_online=fixture-grant'), 'open'), /403/);
-  const socket = connect(`__Host-doom_room_online=fixture-grant; doom_room_browser_speaker=${owner}`); await once(socket, 'open');
+  await assert.rejects(once(connect(''), 'open'), /403/);
+  const socket = connect(`doom_room_browser_speaker=${owner}`); await once(socket, 'open');
   const closed = once(socket, 'close'); valid = false; f.speakers.sweep(); await closed;
-  await assert.rejects(once(connect(`__Host-doom_room_online=fixture-grant; doom_room_browser_speaker=${owner}`), 'open'), /403/);
+  await assert.rejects(once(connect(`doom_room_browser_speaker=${owner}`), 'open'), /403/);
 });
 
 test('upstream authentication failure is sanitized and cannot establish a relay', async t => {
@@ -221,7 +220,7 @@ test('a reused MA address or unsupported API schema is rejected before websocket
   assert.equal(upgrades, 0);
 });
 
-test('speaker contexts reject Ingress and spoofed LAN headers while retaining LAN and invited Funnel access', () => {
+test('speaker contexts reject Ingress and spoofed LAN headers while retaining LAN and Funnel access', () => {
   const req = (headers: Record<string, string>, peer = '127.0.0.1') => ({ headers, socket: { remoteAddress: peer } }) as IncomingMessage;
   const ingressHeaders = { host: 'internal:8099', 'x-ingress-path': '/api/hassio_ingress/test', 'x-forwarded-proto': 'https', 'x-forwarded-host': 'ha.example', 'x-remote-user-id': 'user' };
   assert.equal(validateIngress(req(ingressHeaders)), undefined);
@@ -230,8 +229,10 @@ test('speaker contexts reject Ingress and spoofed LAN headers while retaining LA
   assert.equal(validateIngress(trusted)?.origin, 'https://ha.example');
   assert.equal(speakerContext(trusted, 'ingress', lan.origin, 3000), undefined);
   assert.equal(speakerContext(req({ host: 'room.local:3000' }), 'lan', lan.origin, 3000)?.kind, 'lan');
-  let valid = true; const online = { origin: 'https://room.ts.net', authorized: (grant: string) => valid && grant === 'fixture-grant' } as OnlineAccess;
-  const remote = req({ host: 'room.ts.net', cookie: '__Host-doom_room_online=fixture-grant' });
+  let valid = true; const online = { get origin() { return valid ? 'https://room.ts.net' : undefined; } } as OnlineAccess;
+  const remote = req({ host: 'room.ts.net' });
+  assert.equal(speakerContext(req({ host: 'other.ts.net' }), 'public', lan.origin, 3000, online), undefined);
+  assert.equal(speakerContext(req({ host: 'room.ts.net' }, '192.168.1.1'), 'public', lan.origin, 3000, online), undefined);
   const context = speakerContext(remote, 'public', lan.origin, 3000, online)!; assert.equal(context.kind, 'public'); assert.equal(context.valid(), true);
   valid = false; assert.equal(context.valid(), false); assert.equal(speakerContext(remote, 'public', lan.origin, 3000, online), undefined);
   for (const action of ['register', 'pair', 'stop']) assert.equal(publicRoute('POST', '/api/browser-speaker/' + action), true);

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
@@ -24,8 +24,6 @@ export const firstReachMs = 10 * 60_000;
 /** A tunnel command that ends this quickly without a valid result counts as a failed attempt. */
 const quickPublishMs = 60_000;
 export const invitationGraceMs = 30_000;
-export const grantLifetime = 7 * 24 * 60 * 60_000;
-const equal = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export class OnlineAccess extends EventEmitter {
   private saved: State = { schema: 1, enabled: false, key: secret(), revision: 0 };
@@ -69,39 +67,27 @@ export class OnlineAccess extends EventEmitter {
     // Repeated failed checks must not restart the grace period.
     if (this.verifiedOrigin && this.unavailableSince === undefined) this.unavailableSince = this.now();
   }
-  view(): OnlineView { return { ...this.state, enabled: this.enabled, revision: this.saved.revision, ...(this.shareable ? { joinUrl: this.invitation('/join') } : {}) }; }
-  private invitation(path: string) { return `${this.state.origin}${path}#online=${this.sign('invite')}`; }
+  view(): OnlineView { return { ...this.state, enabled: this.enabled, revision: this.saved.revision, ...(this.shareable ? { joinUrl: `${this.state.origin}/join` } : {}) }; }
   sharing(): { guestAccess: GuestAccess; joinUrl?: string; displayUrl?: string } | undefined {
     if (!this.enabled) return;
     const ready = this.state.status === 'ready' && Boolean(this.origin);
     return { guestAccess: { status: ready ? 'ready' : this.state.status === 'connecting' || this.state.status === 'checking' ? 'checking' : 'unavailable', source: 'online', message: this.state.message },
-      ...(this.shareable ? { joinUrl: this.invitation('/join'), displayUrl: this.invitation('/display') } : {}) };
+      ...(this.shareable ? { joinUrl: `${this.state.origin}/join`, displayUrl: `${this.state.origin}/display` } : {}) };
   }
   private sign(value: string) { return createHmac('sha256', this.saved.key).update(value).digest('base64url'); }
-  redeem(invitation: string): string | undefined {
-    if (!this.origin || !/^[\w-]{43}$/.test(invitation) || !equal(invitation, this.sign('invite'))) return;
-    const value = `${this.now() + grantLifetime}.${secret()}`;
-    return `${value}.${this.sign(`grant:${value}`)}`;
-  }
-  authorized(cookie: string) {
-    const match = /^(\d{13})\.([\w-]{43})\.([\w-]{43})$/.exec(cookie);
-    return Boolean(this.origin && match && Number(match[1]) > this.now() && Number(match[1]) <= this.now() + grantLifetime && equal(match[3]!, this.sign(`grant:${match[1]}.${match[2]}`)));
-  }
   probeResponse(value: string) { return this.enabled && this.probe && value === this.probe ? this.sign(`probe:${value}`) : undefined; }
-  async change(action: 'enable' | 'disable' | 'rotate', revision: number) {
+  async change(action: 'enable' | 'disable', revision: number) {
     return this.queue.run(async () => {
       if (this.closed || this.blocked || !this.connector) throw new AppError(503, 'Online invitations are unavailable. Check the app installation and saved settings.');
       if (revision !== this.saved.revision) throw new AppError(409, 'Online settings changed. Refresh and try again.');
-      const next = { ...this.saved, enabled: action === 'enable' || action === 'rotate' && this.saved.enabled, key: secret(), revision: revision + 1 };
+      const next = { ...this.saved, enabled: action === 'enable', key: secret(), revision: revision + 1 };
       // Close existing public streams before a revocation, including an uncertain disk outcome.
       this.epoch++; this.accepting = false; this.forgetVerification(); this.emit('revoke');
       try { await writePrivateJson(this.directory, 'online-access.json', next, 4096); }
       catch { this.blocked = true; this.update('error', 'Online settings could not be saved. Restart after checking storage.'); await this.connector.stop(); throw new AppError(503, this.state.message); }
       this.saved = next; this.state = { ...this.state, approvalUrl: undefined, origin: undefined, checkedAt: undefined, network: undefined };
       this.awaited = undefined; this.failedPublishes = 0; this.publishAfter = -Infinity;
-      // The new signing key already ends every earlier invitation and grant. A replacement
-      // keeps the running tunnel, unless a setup step bound to the old state is still waiting.
-      if (action !== 'rotate' || this.connector.busy) await this.connector.stop();
+      await this.connector.stop();
       if (!next.enabled) { this.update('disabled', 'Online invitations are off. Use the local guest link on your Wi-Fi.'); }
       else { this.update('connecting', 'Connecting securely…'); }
       this.checkSoon(); return this.view();

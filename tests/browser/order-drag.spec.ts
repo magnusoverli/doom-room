@@ -17,8 +17,8 @@ async function movePast(page: Page, target: Locator, after = true) {
 }
 
 test('host cards are immediately draggable and save a single insertion while preserving playback and keyboard focus', async ({ page, isolatedApp }) => {
-  const first = await isolatedApp.engine.join('First');
-  for (const name of ['Second', 'Third', 'Fourth']) await isolatedApp.engine.join(name);
+  const first = await isolatedApp.join('First');
+  for (const name of ['Second', 'Third', 'Fourth']) await isolatedApp.join(name);
   const turn = isolatedApp.engine.view({ kind: 'host' }).turnId!;
   await isolatedApp.connect(); await isolatedApp.engine.play(first, turn, null, (await isolatedApp.trackFor(first)).id);
   const before = isolatedApp.engine.view({ kind: 'host' });
@@ -59,7 +59,7 @@ test('host cards are immediately draggable and save a single insertion while pre
 });
 
 test('neighbours visibly slide aside, stay stable under a still pointer and flow back on reversal or cancellation', async ({ page, isolatedApp }) => {
-  for (const name of ['First', 'Second', 'Third']) await isolatedApp.engine.join(name);
+  for (const name of ['First', 'Second', 'Third']) await isolatedApp.join(name);
   await page.setViewportSize({ width: 1440, height: 900 }); await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/host');
   const first = seat(page, 'First'); const second = seat(page, 'Second'); const third = seat(page, 'Third');
@@ -105,7 +105,7 @@ test('neighbours visibly slide aside, stay stable under a still pointer and flow
 });
 
 test('cancelled, unchanged, stale and disconnected drags never write an order', async ({ page, isolatedApp }) => {
-  for (const name of ['First', 'Second', 'Third']) await isolatedApp.engine.join(name);
+  for (const name of ['First', 'Second', 'Third']) await isolatedApp.join(name);
   const writes: string[] = []; page.on('request', request => { if (request.method() === 'POST') writes.push(request.url()); });
   await page.goto('/host');
   await pickUp(page, seat(page, 'First')); await page.mouse.up();
@@ -117,7 +117,7 @@ test('cancelled, unchanged, stale and disconnected drags never write an order', 
   await page.keyboard.press('Space'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Tab');
   await expect(page.locator('.is-keyboard-dragging')).toHaveCount(0);
   await pickUp(page, seat(page, 'First')); await movePast(page, seat(page, 'Third'));
-  await isolatedApp.engine.join('Fourth'); await expect(names(page)).toHaveText(['First', 'Second', 'Third', 'Fourth']);
+  await isolatedApp.join('Fourth'); await expect(names(page)).toHaveText(['First', 'Second', 'Third', 'Fourth']);
   await expect(page.locator('.order-drag-preview, .rotation-seat.is-dragging')).toHaveCount(0); await page.mouse.up();
   await expect(page.locator('.order-announcement')).toContainText('The room changed');
   await pickUp(page, seat(page, 'First')); await movePast(page, seat(page, 'Third')); await page.context().setOffline(true);
@@ -132,7 +132,7 @@ test('cancelled, unchanged, stale and disconnected drags never write an order', 
 });
 
 test('pending and failed drops keep the authoritative order, block repeats and reconcile without retrying', async ({ page, isolatedApp }) => {
-  for (const name of ['First', 'Second', 'Third']) await isolatedApp.engine.join(name);
+  for (const name of ['First', 'Second', 'Third']) await isolatedApp.join(name);
   await page.goto('/host');
   const firstBox = (await seat(page, 'First').boundingBox())!; const lastBox = (await seat(page, 'Third').boundingBox())!;
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; }); let writes = 0;
@@ -159,7 +159,7 @@ test('pending and failed drops keep the authoritative order, block repeats and r
 });
 
 test('mobile host reordering translates a turn-first view back to the saved order without changing the current turn', async ({ page, isolatedApp }) => {
-  for (const name of ['First', 'Second', 'Third', 'Fourth', 'Fifth']) await isolatedApp.engine.join(name);
+  for (const name of ['First', 'Second', 'Third', 'Fourth', 'Fifth']) await isolatedApp.join(name);
   for (let index = 0; index < 2; index++) await isolatedApp.engine.advance(isolatedApp.engine.view({ kind: 'host' }).turnId!);
   const before = isolatedApp.engine.view({ kind: 'host' });
   const writes: unknown[] = []; page.on('request', request => { if (request.url().endsWith('/api/host/reorder')) writes.push(request.postDataJSON()); });
@@ -178,7 +178,7 @@ test('mobile host reordering translates a turn-first view back to the saved orde
 });
 
 test('touch dragging scrolls a long mobile order at its edge', async ({ browser, isolatedApp }) => {
-  for (let index = 1; index <= 8; index++) await isolatedApp.engine.join(`Person ${index}`);
+  for (let index = 1; index <= 8; index++) await isolatedApp.join(`Person ${index}`);
   const context = await browser.newContext({ baseURL: isolatedApp.origin, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage(); const touch = await context.newCDPSession(page);
   let writes = 0; page.on('request', request => { if (request.url().endsWith('/api/host/reorder')) writes++; });

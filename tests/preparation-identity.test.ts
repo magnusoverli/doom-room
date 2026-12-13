@@ -1,3 +1,4 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -33,7 +34,7 @@ test('one implicit list is reused across simultaneous tabs, a lost list cookie a
 });
 
 test('existing list credentials are adopted without losing entries, history, uploads or legacy authorization', async () => {
-  const f = await fixture(); const owner = await f.manager.createOwner();
+  const f = await fixture(); const owner = await createPlaylist(f.manager);
   const edit = async () => operation((await f.manager.read(owner.credential)).revision);
   const played = await f.manager.add(owner.credential, operation(0), selection());
   await f.manager.playHead(owner.credential, played.entryId, played.view.revision, async () => ({ playbackId: randomUUID(), value: undefined }));
@@ -77,7 +78,7 @@ test('a stale cookie without saved data does not block automatic setup for an un
 });
 
 test('invalid authorization and corrupt data in an existing unbound list cannot be mistaken for a stale cookie', async () => {
-  const f = await fixture(); const owner = await f.manager.createOwner();
+  const f = await fixture(); const owner = await createPlaylist(f.manager);
   const saved = await f.manager.add(owner.credential, operation(0), selection());
   await assert.rejects(f.identity.ensure(member(), `${owner.view.ownerId}.${'x'.repeat(43)}`), /selections are unavailable/);
   assert.deepEqual(await f.manager.read(owner.credential), saved.view);

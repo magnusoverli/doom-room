@@ -113,7 +113,7 @@ test('host pause/resume and both players’ mute/stop controls preserve the turn
 test('failed mute rolls back without retrying and changing outputs resets the remembered unmute level', async ({ page, isolatedApp }) => {
   await isolatedApp.manager.save(isolatedApp.musicAssistantOrigin, 'fixture-token', 0);
   await isolatedApp.manager.selectDestination('sonos:room', isolatedApp.manager.view().revision);
-  await isolatedApp.engine.join('Listener'); await page.goto('/host');
+  await isolatedApp.join('Listener'); await page.goto('/host');
   const slider = page.getByRole('slider', { name: 'Volume', exact: true });
   await expect(slider).toBeEnabled();
   let writes = 0;

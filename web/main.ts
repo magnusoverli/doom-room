@@ -4,15 +4,14 @@ import { mountPage } from './page-runtime';
 import { pageForPath, spaDestination } from './navigation';
 import { pagePath, ingressBase, inIngress } from './paths';
 import './style.css';
-import { enterOnline } from './online-entry';
 import { whenIdle } from './idle';
 
 // The shell survives route changes. Page lifetimes own their requests, listeners,
 // subscriptions and controls; late responses cannot update a replacement page.
 const root = document.querySelector<HTMLDivElement>('#app')!;
-void enterOnline(root).then(ready => { if (ready) mountApplication(); });
-function mountApplication() {
-// Ingress is control-only. Direct LAN and invited browsers can become speakers;
+// Clean up links shared by versions that used an invitation fragment.
+if (location.hash.startsWith('#online=')) history.replaceState(null, '', location.pathname + location.search);
+// Ingress is control-only. Direct LAN and online browsers can become speakers;
 // load their SDK and codec checks after the first screen.
 const loadAudio = () => { void import('./browser-speaker').then(audio => { audio.initializeBrowserSpeaker(); })
   .catch(() => { window.addEventListener('online', loadAudio, { once: true }); }); };
@@ -59,4 +58,3 @@ root.addEventListener('click', event => {
   navigate(destination);
 });
 mount();
-}

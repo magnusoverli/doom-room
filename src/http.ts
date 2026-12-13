@@ -136,14 +136,14 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
     if (req.path.startsWith('/participant/preparations/') && !['/participant/preparations/play', '/participant/preparations/join', '/participant/preparations/pin'].includes(req.path)) return next();
     if (req.method === 'GET') return next();
     const join = req.path.endsWith('/join');
-    const key = `${publicContext(req)?.session ?? req.socket.remoteAddress}:${join ? 'join' : 'commands'}`;
+    const key = `${publicContext(req)?.client ?? req.socket.remoteAddress}:${join ? 'join' : 'commands'}`;
     next(rates.hit(key, join ? 20 : 180) === 'limited' ? new AppError(429, 'Too many requests. Wait a minute and try again.') : undefined);
   });
   // Album additions carry a bounded array of opaque track references; other JSON keeps its small limit.
   app.post('/api/participant/preparations/add-album', express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '16kb' }));
   app.use(compressJson);
-  app.use('/api', async (_req, _res, next) => { try { await users.migrate(); next(); } catch (error) { next(error); } });
+  app.use('/api', async (_req, _res, next) => { await users.ready; next(); });
   if (browserSpeakers) mountBrowserSpeakers(app, browserSpeakers, () => config.guestUrl, config.port, onlineAccess,
     req => users.directoryView(participantCredential(req)).current?.nickname);
   const closePreparations = mountPreparations(app, preparations, engine, config, integrations, uploads, users, spectrum);
@@ -159,7 +159,7 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
   // Connector account approval and invitations are administered only through HA authentication.
   app.use('/api/host/online', (req, _res, next) => next(ingressContext(req) && onlineAccess ? undefined : new AppError(403, 'Open Settings through Home Assistant to manage online invitations.')));
   app.get('/api/host/online', (_req, res) => res.json(onlineAccess!.view()));
-  app.post('/api/host/online', jsonBody(z.strictObject({ action: z.enum(['enable', 'disable', 'rotate']), revision }), async (input, _req, res) => {
+  app.post('/api/host/online', jsonBody(z.strictObject({ action: z.enum(['enable', 'disable']), revision }), async (input, _req, res) => {
     res.json(await onlineAccess!.change(input.action, input.revision));
   }));
   app.get('/api/host/playback-settings', (_req, res) => res.json(engine.playbackSettings()));
@@ -378,13 +378,11 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
       const base = requestBase(req);
       let html = await pageShell();
       const remote = publicContext(req);
-      // The logo is known before the first paint, so its place never shifts. An online shell
-      // without a valid invitation holds no room data; it asks for the logo after redeeming.
+      // The logo is known before the first paint, so its place never shifts.
       await roomLogo.ready;
-      const logo = !remote || remote.authorized ? roomLogo.view() : null;
+      const logo = roomLogo.view();
       const logoMeta = logo ? `<meta name="doom-room-logo" content="${escapeHtml(logo.url)}" data-width="${logo.width}" data-height="${logo.height}">` : '';
-      // Online pages learn whether their invitation cookie is valid without a separate round trip.
-      html = html.replace('</head>', `<meta name="doom-room-base" content="${escapeHtml(base)}"><meta name="doom-room-guest" content="${escapeHtml(remote?.origin ?? config.guestUrl)}"><meta name="doom-room-public" content="${remote ? '1' : '0'}">${remote?.authorized ? '<meta name="doom-room-online-session" content="1">' : ''}${logoMeta}</head>`);
+      html = html.replace('</head>', `<meta name="doom-room-base" content="${escapeHtml(base)}"><meta name="doom-room-guest" content="${escapeHtml(remote?.origin ?? config.guestUrl)}"><meta name="doom-room-public" content="${remote ? '1' : '0'}">${logoMeta}</head>`);
       html = html.replace(/(src|href)="(?:\.\/|\/)(?!\/)/g, `$1="${base}/`);
       res.type('html').send(html);
     });
@@ -408,6 +406,6 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
     res.status(status === 413 ? 413 : 500).json({ error: status === 413 ? 'Request is too large.' : 'The request could not be completed.' });
     // Do not log raw errors: upstream details may contain private metadata or secrets.
   });
-  return { app, close: () => { spectrum.close(); visualizer.close(); engine.off('change', invalidatePublic); displayArtwork?.close(); closeIntegrations(); closeAuthorization(); closePreparations(); checks.close(); uploads.close(); clearInterval(uploadCleanup); clearInterval(cleanup); streams.close(); },
+  return { app, users, close: () => { spectrum.close(); visualizer.close(); engine.off('change', invalidatePublic); displayArtwork?.close(); closeIntegrations(); closeAuthorization(); closePreparations(); checks.close(); uploads.close(); clearInterval(uploadCleanup); clearInterval(cleanup); streams.close(); },
     stopVisualizer: () => visualizer.close(), drainVisualizer: () => visualizer.drain() };
 }

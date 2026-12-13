@@ -1,3 +1,4 @@
+import { registerListener } from './fixtures/listeners.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -199,7 +200,7 @@ test('one participant stream separates room and owner events and revokes removed
       return;
     }
   };
-  await f.running.engine.join('Late'); await expectEvent('state', 'Late');
+  await registerListener(f.running.engine, f.running.http.users, 'Late'); await expectEvent('state', 'Late');
   const host = f.running.engine.view({ kind: 'host' }); await f.running.engine.remove(host.current!.id, host.revision);
   await expectEvent('revoked');
 });

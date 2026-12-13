@@ -25,7 +25,7 @@ async function fits(page: Page) {
 
 for (const [width, height] of [[960, 540], [1024, 768], [1280, 720], [1366, 768], [1920, 1080], [1920, 540], [2560, 1440], [3440, 1440], [3840, 2160], [5120, 1440], [1080, 1920]]) {
   test(`display automatically fits ${width}×${height} and keeps Now and Next across turns`, async ({ browser, isolatedApp }) => {
-    for (let i = 0; i < 20; i++) await isolatedApp.engine.join(`Listener ${i} with a long name`);
+    for (let i = 0; i < 20; i++) await isolatedApp.join(`Listener ${i} with a long name`);
     const saved = isolatedApp.engine.view({ kind: 'host' }).rotation;
     const context = await browser.newContext({ viewport: { width: width!, height: height! } });
     try {
@@ -47,7 +47,7 @@ for (const [width, height] of [[960, 540], [1024, 768], [1280, 720], [1366, 768]
 }
 
 test('resizing relocates the QR without rebuilding playback, and old size choices have no effect', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('First'); await isolatedApp.engine.join('Next');
+  await isolatedApp.join('First'); await isolatedApp.join('Next');
   await page.addInitScript(() => localStorage.setItem('doom-room.display-size', 'back'));
   await page.setViewportSize({ width: 1920, height: 1080 }); await page.goto('/display');
   await expect(page.locator('.room-invitation')).toBeVisible();
@@ -70,7 +70,7 @@ test('resizing relocates the QR without rebuilding playback, and old size choice
 });
 
 test('long playback details fit both QR preferences and preserve geometry through reveal', async ({ page, isolatedApp }) => {
-  const credential = await isolatedApp.engine.join('A listener with a long name'); await isolatedApp.engine.join('Next listener');
+  const credential = await isolatedApp.join('A listener with a long name'); await isolatedApp.join('Next listener');
   await isolatedApp.connect();
   const title = 'A very long track title that wraps across the available playback space';
   isolatedApp.addTracks([{ title, artist: 'An artist with a long display name', album: 'A long album title' }]); const track = await isolatedApp.trackFor(credential, title);
@@ -100,7 +100,7 @@ test('long playback details fit both QR preferences and preserve geometry throug
 });
 
 test('a short window budgets playback inside the viewport without introducing scrolling', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('First'); await isolatedApp.engine.join('Next');
+  await isolatedApp.join('First'); await isolatedApp.join('Next');
   await page.setViewportSize({ width: 1920, height: 1080 }); await page.goto('/display');
   await expect(page.locator('.track-info h1')).toBeVisible();
   await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
@@ -112,7 +112,7 @@ test('a short window budgets playback inside the viewport without introducing sc
 });
 
 test('the animation fits its own row above playback in every state and exposes no width control', async ({ page, isolatedApp }) => {
-  const credential = await isolatedApp.engine.join('First'); await isolatedApp.engine.join('Next');
+  const credential = await isolatedApp.join('First'); await isolatedApp.join('Next');
   await page.goto('/host/settings#appearance');
   await expect(page.getByLabel('Background opacity', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Background width (%)', { exact: true })).toHaveCount(0);
@@ -143,7 +143,7 @@ test('the animation fits its own row above playback in every state and exposes n
 });
 
 test('larger desktop windows never reduce workspace content width', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('Listener');
+  await isolatedApp.join('Listener');
   for (const path of ['/host', '/host/settings']) {
     await page.goto(path); let previous = 0;
     for (const width of [1100, 1200, 1320, 1440, 1920, 2560, 3840, 5120]) {
@@ -157,7 +157,7 @@ test('larger desktop windows never reduce workspace content width', async ({ pag
 });
 
 test('small-screen display retains Now and Next and the existing stacked portrait composition', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('First listener'); await isolatedApp.engine.join('Next listener');
+  await isolatedApp.join('First listener'); await isolatedApp.join('Next listener');
   for (const [width, height] of [[320, 700], [390, 844], [844, 390]]) {
     await page.setViewportSize({ width: width!, height: height! }); await page.goto('/display');
     await expect(page.locator('.order-qr')).toBeVisible();

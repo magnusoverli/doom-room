@@ -1,3 +1,4 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +30,7 @@ async function fixture(t: TestContext) {
   });
   remote.addTracks([{ title: 'Secret B' }, { title: 'New first song' }]);
   async function person() {
-    const id = randomUUID(); const owner = await lists.createOwner(); owners.set(id, owner.view.ownerId);
+    const id = randomUUID(); const owner = await createPlaylist(lists); owners.set(id, owner.view.ownerId);
     await engine.joinUser(id, id);
     const context = engine.catalogueContext(id);
     const tracks = await findCatalogueTrack(manager, context);

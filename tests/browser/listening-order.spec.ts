@@ -15,7 +15,7 @@ async function expectCurrentTurn(pages: Page[], playing: boolean) {
 
 test('every route shows the spectrum only while playing, hiding it before playback, paused, stopped or unavailable', async ({ page, browser, isolatedApp }) => {
   test.setTimeout(60_000); // Six routes across six viewport sizes, plus live playback/reconnection checks.
-  const first = await isolatedApp.engine.join('First'); await isolatedApp.engine.join('Second');
+  const first = await isolatedApp.join('First'); await isolatedApp.join('Second');
   const guest = await browser.newContext({ baseURL: isolatedApp.origin });
   const member = await browser.newContext({ baseURL: isolatedApp.origin });
   await member.request.post('/api/participant/join', { headers: { Origin: isolatedApp.origin }, data: { pin: '1234', nickname: 'My seat' } });
@@ -153,7 +153,7 @@ test('every route shows the spectrum only while playing, hiding it before playba
 });
 
 test('centered card names and avatars stay in their slots as turns change', async ({ page, browser, isolatedApp }) => {
-  await isolatedApp.engine.join('First'); await isolatedApp.engine.join('Second');
+  await isolatedApp.join('First'); await isolatedApp.join('Second');
   const member = await browser.newContext({ baseURL: isolatedApp.origin });
   try {
     await member.request.post('/api/participant/join', { headers: { Origin: isolatedApp.origin }, data: { pin: '1234', nickname: 'My seat' } });
@@ -212,7 +212,7 @@ test('centered card names and avatars stay in their slots as turns change', asyn
 
 test('mobile keeps Now and Next in the first slots across turns, scrolling and resizing without changing desktop or saving an order', async ({ page, context, isolatedApp }) => {
   await page.request.post('/api/participant/join', { headers: { Origin: isolatedApp.origin }, data: { pin: '1234', nickname: 'First' } });
-  for (const name of ['Second', 'Third', 'Fourth', 'Fifth']) await isolatedApp.engine.join(name);
+  for (const name of ['Second', 'Third', 'Fourth', 'Fifth']) await isolatedApp.join(name);
   const saved = isolatedApp.engine.view({ kind: 'host' }).rotation!;
   await isolatedApp.engine.advance(isolatedApp.engine.view({ kind: 'host' }).turnId!);
   await isolatedApp.engine.advance(isolatedApp.engine.view({ kind: 'host' }).turnId!);
@@ -251,7 +251,7 @@ test('mobile keeps Now and Next in the first slots across turns, scrolling and r
 });
 
 test('the spectrum follows the actual rounded card with bounded inward needles at desktop and mobile sizes', async ({ page, isolatedApp }) => {
-  const credential = await isolatedApp.engine.join('Magnus'); await isolatedApp.engine.join('Sam');
+  const credential = await isolatedApp.join('Magnus'); await isolatedApp.join('Sam');
   await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('/host'); await expectCurrentTurn([page], false);
   await isolatedApp.connect(); await isolatedApp.engine.play(credential, isolatedApp.engine.view({ kind: 'host' }).turnId!, null, (await isolatedApp.trackFor(credential)).id);
   await expectCurrentTurn([page], true);
@@ -285,7 +285,7 @@ test('the spectrum follows the actual rounded card with bounded inward needles a
 });
 
 test('order feed exposes names, placement and playback status without song details even after reveal', async ({ isolatedApp }) => {
-  const credential = await isolatedApp.engine.join('Listener');
+  const credential = await isolatedApp.join('Listener');
   let view = isolatedApp.engine.view({ kind: 'participant', credential });
   await isolatedApp.connect(); await isolatedApp.engine.play(credential, view.turnId!, null, (await isolatedApp.trackFor(credential)).id);
   view = isolatedApp.engine.view({ kind: 'participant', credential });
@@ -306,7 +306,7 @@ test('order feed exposes names, placement and playback status without song detai
 });
 
 test('the visible bar preserves focus and horizontal scroll through updates and keeps host management in the shared list', async ({ page, isolatedApp }) => {
-  for (let index = 0; index < 20; index++) await isolatedApp.engine.join(`Listener ${index}`);
+  for (let index = 0; index < 20; index++) await isolatedApp.join(`Listener ${index}`);
   await page.setViewportSize({ width: 320, height: 568 }); await page.goto('/host');
   await expect(page.locator('.rotation-seat')).toHaveCount(20);
   const list = page.locator('.rotation-list'); await list.focus();

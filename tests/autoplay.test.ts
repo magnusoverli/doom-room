@@ -1,17 +1,18 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Engine } from '../src/engine.js';
-import type { Store } from '../src/store.js';
+import { newRoom, type Store } from '../src/store.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { PreparationManager, preparationStateSchema, type PreparationState, type PreparationStore, type PreparationView, type SavedSelection } from '../src/preparations.js';
 import { attachAutoplay } from '../src/autoplay.js';
-import { AppError, stateSchema, type State, type Track, type AutoplayTarget } from '../src/model.js';
+import { AppError, roomSchema, type Room, type Track, type AutoplayTarget } from '../src/model.js';
 
 class MemoryRoom implements Store {
-  state: State = { schema: 3, room: null };
-  async load() { return stateSchema.parse(structuredClone(this.state)); }
-  async save(state: State) { this.state = stateSchema.parse(structuredClone(state)); }
+  state: Room = newRoom();
+  async load() { return roomSchema.parse(structuredClone(this.state)); }
+  async save(state: Room) { this.state = roomSchema.parse(structuredClone(state)); }
 }
 class MemoryLists implements PreparationStore {
   states = new Map<string, PreparationState>();
@@ -53,7 +54,7 @@ async function fixture(t: TestContext, names = ['Alex', 'Blair']) {
   const settle = async () => { await engine.drain(); await lists.drain(); };
   t.after(async () => { engine.beginShutdown(); await settle(); speaker.close(); });
   for (const nickname of names) {
-    const owner = await lists.createOwner(); const token = randomBytes(32).toString('base64url'); const list = owner.credential;
+    const owner = await createPlaylist(lists); const token = randomBytes(32).toString('base64url'); const list = owner.credential;
     const add = async (trackId: string) => (await lists.add(list, { id: randomUUID(), revision: (await lists.read(list)).revision, issuedAt: Date.now() }, song(trackId))).entryId;
     const person = { id: randomUUID(), nickname, token, ownerId: owner.view.ownerId, list, add, view: () => engine.view({ kind: 'participant', credential: token }) };
     people.push(person); await engine.joinUser(person.id, token);
@@ -287,12 +288,12 @@ test('same-participant mode survives restart without starting music', async t =>
 
 for (const enabled of [false, true]) test(`legacy autoplay enabled=${enabled} migrates with its saved revision`, async t => {
   const f = await fixture(t);
-  const legacy = { ...f.store.state, room: { ...f.store.state.room!, autoplay: { enabled, revision: 7 } } };
-  f.store.state = stateSchema.parse(legacy);
+  const legacy = { ...f.store.state, autoplay: { enabled, revision: 7 } };
+  f.store.state = roomSchema.parse(legacy);
   const restored = new Engine(f.store, new FakePlayback(100), 'http://localhost:3000'); await restored.init();
   t.after(() => restored.adapter.close());
   assert.deepEqual(restored.autoplaySettings(), { mode: enabled ? 'next-participant' : 'off', revision: 7 });
-  assert.equal('enabled' in f.store.state.room!.autoplay!, false);
+  assert.equal('enabled' in f.store.state.autoplay!, false);
   await assert.rejects(restored.setAutoplay('same-participant', 6), /settings changed/);
   assert.deepEqual(await restored.setAutoplay('same-participant', 7), { mode: 'same-participant', revision: 8 });
 });

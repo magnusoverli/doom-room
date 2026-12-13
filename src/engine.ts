@@ -1,6 +1,6 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AppError, AUTO_REVEAL_FRACTION, roomSchema, type Role, type Room, type State, type View, type CatalogueProvider, type CatalogueBrowse, type PlaybackProgress, type PlaybackSettings, type Track, type ListeningOrderView, type UserProfile, type AutoplayTarget, type AutoplayMode, type AutoplaySettings, type RoomLogoView, type TurnAction } from './model.js';
+import { AppError, AUTO_REVEAL_FRACTION, roomSchema, type Role, type Room, type View, type CatalogueProvider, type CatalogueBrowse, type PlaybackProgress, type PlaybackSettings, type Track, type ListeningOrderView, type UserProfile, type AutoplayTarget, type AutoplayMode, type AutoplaySettings, type RoomLogoView, type TurnAction } from './model.js';
 import type { Store } from './store.js';
 import type { PlaybackAdapter, Upcoming } from './playback.js';
 import type { SavedSelection } from './preparations.js';
@@ -8,22 +8,21 @@ import { SerialQueue } from './serial.js';
 import { background, operation, playbackResolution, remaining, stage } from './operation.js';
 import { artworkPath, artworkReference } from './catalogue-references.js';
 
-const secret = () => randomBytes(32).toString('base64url');
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const defaultAutoReveal = { enabled: true, revision: 0 };
 const defaultAutoplay: AutoplaySettings = { mode: 'off', revision: 0 };
 const defaultSecretPlayback = { enabled: true, revision: 0 };
+// Catalogue references belong to a room seat, independent of browser, speaker and turn.
+const catalogueScope = (room: Room, participantId: string) => `${room.id}:${participantId}`;
 export type EngineChange = 'room' | 'playback' | 'output' | 'identity';
 type PlayActor = { kind: 'participant'; credential: string } | { kind: 'autoplay'; target: AutoplayTarget };
 
 export class Engine extends EventEmitter {
-  private state: State = { schema: 3, room: null };
+  private currentRoom?: Room;
   private queue = new SerialQueue();
   /** Identifies this run: room revisions are only comparable within one (playback-only changes are not saved). */
   readonly epoch = randomUUID();
   private audioQueue = new SerialQueue();
   private storageHealthy = true;
-  private initialized = false;
   private stopping = false;
   private concealPlayback = false;
   private idlePlaybackId?: string;
@@ -40,16 +39,14 @@ export class Engine extends EventEmitter {
   setUserPictures(resolve: (id: string) => string | undefined) { this.pictureForUser = resolve; }
   /** Called after a song ends naturally, for the participant selected by the playback mode. */
   attachAutoplay(handler: (target: AutoplayTarget) => Promise<unknown>) { this.autoplayNext = handler; }
-  identityParticipants() { return structuredClone(this.room().participants); }
-  hasLegacyParticipants() { return this.room().participants.some(person => !person.userId); }
+  legacyParticipants() { return structuredClone(this.room().participants.filter(person => !person.userId)); }
   async linkUsers(links: { participantId: string; userId: string }[]) {
     if (!links.length) return;
-    await this.transaction(async state => {
+    await this.transaction(async room => {
       for (const link of links) {
-        const person = state.room!.participants.find(p => p.id === link.participantId);
-        if (person) person.userId = link.userId;
+        const person = room.participants.find(p => p.id === link.participantId);
+        if (person) { person.userId = link.userId; person.credentialHash = ''; }
       }
-      const room = state.room!;
       const keep = new Map<string, string>();
       for (const person of [...room.participants].sort((a, b) => Number(b.id === room.currentId) - Number(a.id === room.currentId))) {
         if (person.userId && !keep.has(person.userId)) keep.set(person.userId, person.id);
@@ -59,10 +56,9 @@ export class Engine extends EventEmitter {
     });
   }
   async joinUser(userId: string, credential: string) {
-    return this.transaction(async state => {
+    return this.transaction(async room => {
       const user = this.userForSession?.(credential);
       if (!user || user.id !== userId) throw new AppError(401, 'Select your name and enter your PIN.');
-      const room = state.room!;
       if (room.participants.some(p => p.userId === userId)) return;
       if (room.participants.length >= 100) throw new AppError(409, 'This room is full.');
       room.participants.push({ id: userId, userId, nickname: user.nickname, credentialHash: '' }); room.active.push(userId);
@@ -76,11 +72,11 @@ export class Engine extends EventEmitter {
     adapter.onComplete = id => {
       // The adapter releases ownership before the turn commit. Do not flash
       // "playing" again if an output update arrives in between.
-      if (this.state.room?.playback?.id === id && this.state.room.playback.status === 'playing') this.idlePlaybackId = id;
+      if (this.currentRoom?.playback?.id === id && this.currentRoom.playback.status === 'playing') this.idlePlaybackId = id;
       void this.complete(id).catch(() => { this.emit('change'); });
     };
     adapter.onProgress = () => {
-      const id = this.state.room?.playback?.id;
+      const id = this.currentRoom?.playback?.id;
       const idle = id && adapter.idle?.(id) ? id : undefined;
       const changed = this.idlePlaybackId !== idle;
       this.idlePlaybackId = idle;
@@ -88,10 +84,10 @@ export class Engine extends EventEmitter {
       this.emit('change', changed ? 'room' : 'playback'); this.scheduleAutoReveal();
     };
     adapter.onInvalidated = id => {
-      if (id !== this.startingPlayback?.id && id !== this.state.room?.playback?.id) return;
+      if (id !== this.startingPlayback?.id && id !== this.currentRoom?.playback?.id) return;
       this.invalidationEpoch++;
       const affectedId = this.startingPlayback?.id === id ? this.startingPlayback.previousId : id;
-      const affectedTurn = this.startingPlayback?.id === id ? this.startingPlayback.turnId : this.state.room?.turnId;
+      const affectedTurn = this.startingPlayback?.id === id ? this.startingPlayback.turnId : this.currentRoom?.turnId;
       this.concealPlayback = true; this.emit('change');
       // The app already lost this playback; a failed save must not touch other audio.
       void this.commitInBackground(room => {
@@ -112,31 +108,31 @@ export class Engine extends EventEmitter {
   /** Saves a background room change; `apply` returns false to skip. */
   private commitInBackground(apply: (room: Room) => boolean | void, options?: { stopOnFailure: boolean }): Promise<boolean> {
     return background(() => this.serial(async () => {
-      const next = structuredClone(this.state);
-      if (apply(next.room!) === false) return false;
-      next.room!.revision++;
+      if (!this.currentRoom) return false;
+      const next = structuredClone(this.currentRoom);
+      if (apply(next) === false) return false;
+      next.revision++;
       return this.commit(next, options);
     }));
   }
-  /** The only place room state is persisted. A failed save disables controls and, unless
-   * the caller opts out, stops the app-owned song so it cannot continue unrecorded. */
   /** What must survive a restart. Startup discards playback (init), so its state and the revision bump it
    * caused are not part of it. */
-  private static durable(state: State) {
-    return JSON.stringify({ ...state, room: state.room && { ...state.room, playback: null, revision: 0 } });
+  private static durable(room: Room) {
+    return JSON.stringify({ ...room, playback: null, revision: 0 });
   }
-  private async commit(next: State, { stopOnFailure = true } = {}): Promise<boolean> {
+  /** A failed save disables controls and, unless the caller opts out, stops the app-owned song. */
+  private async commit(next: Room, { stopOnFailure = true } = {}): Promise<boolean> {
     // Play, pause, resume, seek, reveal and stop change only playback: keep them in memory, without a disk
     // write and fsync inside the room lane. Views carry this run's epoch, so clients never compare revisions
     // with a restarted server that did not keep these increments.
-    if (Engine.durable(next) === Engine.durable(this.state)) { this.state = next; this.emit('change'); return true; }
-    try { await this.store.save(next); this.state = next; return true; }
+    if (Engine.durable(next) === Engine.durable(this.room())) { this.currentRoom = next; this.emit('change'); return true; }
+    try { await this.store.save(next); this.currentRoom = next; return true; }
     catch { this.storageHealthy = false; if (stopOnFailure) await this.adapter.control('stop').catch(() => {}); return false; }
     finally { this.emit('change'); }
   }
   get ready(): boolean { return this.adapter.connected && this.storageHealthy; }
   get playbackAvailable(): boolean { return this.ready && this.catalogueState.playbackAvailable; }
-  get live(): boolean { return this.initialized && !this.stopping; }
+  get live(): boolean { return !!this.currentRoom && !this.stopping; }
   get storageAvailable(): boolean { return this.storageHealthy; }
   beginShutdown() { this.stopping = true; }
   async drain() {
@@ -145,8 +141,8 @@ export class Engine extends EventEmitter {
   setGuestOrigin(origin: string) { this.guestUrl = origin; this.emit('change'); }
   playbackSettings(): PlaybackSettings { return { ...(this.room().autoReveal ?? defaultAutoReveal) }; }
   async setAutoReveal(enabled: boolean, revision: number): Promise<PlaybackSettings> {
-    await this.transaction(async state => {
-      const room = this.room(state); const current = room.autoReveal ?? defaultAutoReveal;
+    await this.transaction(async room => {
+      const current = room.autoReveal ?? defaultAutoReveal;
       if (current.revision !== revision) throw new AppError(409, 'Playback settings changed. Refresh them before trying again.');
       room.autoReveal = { enabled, revision: current.revision + 1 };
     });
@@ -156,8 +152,8 @@ export class Engine extends EventEmitter {
   autoplaySettings(): AutoplaySettings { return { ...(this.room().autoplay ?? defaultAutoplay) }; }
   /** Switching it on never starts music; it applies from the next song that ends. */
   async setAutoplay(mode: AutoplayMode, revision: number): Promise<AutoplaySettings> {
-    await this.transaction(async state => {
-      const room = this.room(state); const current = room.autoplay ?? defaultAutoplay;
+    await this.transaction(async room => {
+      const current = room.autoplay ?? defaultAutoplay;
       if (current.revision !== revision) throw new AppError(409, 'Playback settings changed. Refresh them before trying again.');
       room.autoplay = { mode, revision: current.revision + 1 };
     });
@@ -167,8 +163,8 @@ export class Engine extends EventEmitter {
   /** Switching it off reveals the current song in the same save. Switching it on never hides a song
    * already shown; the next song starts hidden. */
   async setSecretPlayback(enabled: boolean, revision: number): Promise<PlaybackSettings> {
-    await this.transaction(async state => {
-      const room = this.room(state); const current = room.secretPlayback ?? defaultSecretPlayback;
+    await this.transaction(async room => {
+      const current = room.secretPlayback ?? defaultSecretPlayback;
       if (current.revision !== revision) throw new AppError(409, 'Playback settings changed. Refresh them before trying again.');
       room.secretPlayback = { enabled, revision: current.revision + 1 };
       if (!enabled && room.playback) room.playback.revealed = true;
@@ -185,7 +181,7 @@ export class Engine extends EventEmitter {
   }
   /** A cheap check before reserving a saved song; `autoplay` checks again inside the audio lane. */
   autoplayReady(target: AutoplayTarget) {
-    const room = this.state.room;
+    const room = this.currentRoom;
     return Boolean(this.live && this.playbackAvailable && !this.concealPlayback && !this.startingPlayback && room && !room.playback && this.autoplayAllowed(room, target));
   }
   private autoplayTarget(room: Room): AutoplayTarget | undefined {
@@ -205,14 +201,14 @@ export class Engine extends EventEmitter {
   }
   /** The future seat is private server state. Never project its selection into a view. */
   rollingPlan() {
-    const room = this.state.room;
+    const room = this.currentRoom;
     if (!this.live || !this.playbackAvailable || this.concealPlayback || !room?.playback ||
         room.playback.status === 'stopped' || this.idlePlaybackId === room.playback.id) return;
     const mode = room.autoplay?.mode ?? 'off';
     const participantId = mode === 'off' ? null : mode === 'same-participant' ? room.currentId : this.nextId(room);
     const userId = participantId && room.participants.find(p => p.id === participantId)?.userId;
     return { id: room.playback.id, revision: room.autoplay?.revision, status: room.playback.status,
-      target: participantId && userId ? { participantId, userId, context: `${room.id}:${participantId}` } : undefined };
+      target: participantId && userId ? { participantId, userId, context: catalogueScope(room, participantId) } : undefined };
   }
   /** Serialize a verified MA handoff with Play/Stop/Skip. No second Play, intermediate idle
    * turn, or stop of the successor. Its seat follows the committed song, not a later preference. */
@@ -236,8 +232,7 @@ export class Engine extends EventEmitter {
         }
         if (!present(this.room())) throw new AppError(409, 'The playlist owner changed.');
         await record(id);
-        await this.transaction(async state => {
-          const room = this.room(state);
+        await this.transaction(async room => {
           if (!eligible(room) || epoch !== this.invalidationEpoch || !present(room)) {
             throw new AppError(409, 'The next participant is no longer available.');
           }
@@ -256,7 +251,7 @@ export class Engine extends EventEmitter {
     if (fallback) this.startAutoplay(fallback);
   }
   private autoRevealEligible(id?: string) {
-    const room = this.state.room; const playback = room?.playback;
+    const room = this.currentRoom; const playback = room?.playback;
     if (!this.live || !this.playbackAvailable || this.concealPlayback || this.startingPlayback || !room || !this.autoRevealOn(room) || !playback || playback.revealed || playback.status === 'stopped' || playback.turnId !== room.turnId || (id !== undefined && playback.id !== id)) return false;
     const sample = this.adapter.progress?.(playback.id);
     const duration = sample?.duration || playback.track.duration;
@@ -264,7 +259,7 @@ export class Engine extends EventEmitter {
   }
   private scheduleAutoReveal() {
     if (this.revealCheckPending || !this.autoRevealEligible()) return;
-    const id = this.state.room!.playback!.id;
+    const id = this.room().playback!.id;
     this.revealCheckPending = true;
     // Recheck identity, setting, ownership and progress after any queued work. A failed
     // reveal keeps the song playing; one that cannot be queued retries on the next sample.
@@ -280,13 +275,11 @@ export class Engine extends EventEmitter {
       : { configured: false, playbackAvailable: !this.catalogue };
   }
   async init(): Promise<void> {
-    this.state = await this.store.load();
-    this.state.room ??= { id: randomUUID(), revision: 0, turnId: randomUUID(), participants: [], active: [], currentId: null, playback: null };
-    this.state.room = roomSchema.parse(this.state.room);
+    const room = roomSchema.parse(await this.store.load());
     // Keep the room and memberships, but invalidate pending playback actions on restart.
-    this.state.room.turnId = randomUUID(); this.state.room.playback = null; this.state.room.revision++;
-    await this.store.save(this.state);
-    this.initialized = true;
+    room.turnId = randomUUID(); room.playback = null; room.revision++;
+    await this.store.save(room);
+    this.currentRoom = room;
   }
   private serial<T>(work: () => Promise<T>): Promise<T> {
     return this.queue.run(work, 'engine');
@@ -302,34 +295,33 @@ export class Engine extends EventEmitter {
     });
   }
   /** Commits a changed room. An unchanged room (e.g. an existing member rejoining) is neither saved nor re-versioned. */
-  private async transaction<T>(work: (state: State) => Promise<T>, playback = false): Promise<T> {
+  private async transaction<T>(work: (room: Room) => Promise<T>, playback = false): Promise<T> {
     return this.serial(async () => {
       remaining(Infinity);
       if (!this.storageHealthy || playback && !this.adapter.connected) throw new AppError(503, 'Playback or storage connectivity is uncertain. Controls are disabled.');
-      const before = JSON.stringify(this.state.room);
-      const state = structuredClone(this.state); const result = await work(state);
-      const room = this.room(state);
-      if (JSON.stringify(room) === before) return result;
+      const before = this.room();
+      const room = structuredClone(before); const result = await work(room);
+      if (JSON.stringify(room) === JSON.stringify(before)) return result;
       room.revision++; roomSchema.parse(room);
-      if (!await this.commit(state)) throw new AppError(503, 'State could not be saved. Controls are disabled; restart after fixing storage.');
+      if (!await this.commit(room)) throw new AppError(503, 'Room could not be saved. Controls are disabled; restart after fixing storage.');
       return result;
     });
   }
-  private room(state = this.state): Room {
-    if (!state.room) throw new AppError(503, 'The Doom Room is not ready.');
-    return state.room;
+  private room(): Room {
+    if (!this.currentRoom) throw new AppError(503, 'The Doom Room is not ready.');
+    return this.currentRoom;
   }
   private participant(credential: string, room = this.room()) {
     const user = this.userForSession?.(credential);
-    const digest = hash(credential); const participant = room.participants.find(p => p.userId ? p.userId === user?.id : p.credentialHash === digest);
-    if (!participant) throw new AppError(401, 'Join the Doom Room to continue.');
-    return participant;
+    const participant = user && room.participants.find(p => p.userId === user.id);
+    if (!user || !participant) throw new AppError(401, 'Join the Doom Room to continue.');
+    return { user, seat: participant };
   }
   private current(credential: string, turnId: string, room: Room) {
-    const participant = this.participant(credential, room);
+    const { seat } = this.participant(credential, room);
     if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Refresh your view and try again.');
-    if (room.currentId !== participant.id) throw new AppError(403, 'Only the current participant can do that.');
-    return participant;
+    if (room.currentId !== seat.id) throw new AppError(403, 'Only the current participant can do that.');
+    return seat.id;
   }
   private expected(room: Room, revision: number): void {
     if (room.revision !== revision) throw new AppError(409, 'The room changed. Review the updated view and try again.');
@@ -373,7 +365,6 @@ export class Engine extends EventEmitter {
     const stored = this.room();
     const idle = stored.playback && this.idlePlaybackId === stored.playback.id;
     const room: Room = idle ? { ...stored, playback: { ...stored.playback!, status: 'stopped' } } : stored;
-    if (role.kind === 'participant') this.participant(role.credential, room);
     const person = this.people(room);
     const following = this.following(room);
     const base: View = { epoch: this.epoch, connected: this.ready, roomId: room.id, logo: this.roomLogo?.() ?? null,
@@ -406,11 +397,11 @@ export class Engine extends EventEmitter {
       return { ...base, guestAccess, joinUrl, progress: this.progress(room, revealed), streamInfo, nowPlaying: revealed && track
         ? { revealed: true, track } : { revealed: false } };
     }
-    const me = this.participant(role.credential, room); const myTurn = room.currentId === me.id;
+    const { seat: me, user } = this.participant(role.credential, room); const myTurn = room.currentId === me.id;
     const turnsUntil = me.turnsPaused ? null : myTurn ? 0 : following.indexOf(me.id) + 1;
     return { ...base, me: person(me.id)!, myTurn, catalogue: this.catalogueState, secretPlayback: room.secretPlayback?.enabled !== false,
       songEnd: (room.autoplay ?? defaultAutoplay).mode,
-      ...(this.userForSession ? { user: this.userForSession(role.credential) } : {}),
+      user,
       position: { seat: room.active.indexOf(me.id) + 1, total: room.active.length, turnsUntil },
       ...(myTurn ? { ownPlayback: structuredClone(room.playback), progress: this.progress(room, true), volume: this.adapter.volume } : {}) };
   }
@@ -428,34 +419,34 @@ export class Engine extends EventEmitter {
       ...(times ? { ...(sample ? { elapsed: Math.min(duration || Infinity, Math.max(0, sample.elapsed)) } : {}), duration } : {}) };
   }
   catalogueContext(credential: string): string {
-    const room = this.room(); const member = this.participant(credential, room); return `${room.id}:${member.id}`;
+    const room = this.room(); return catalogueScope(room, this.participant(credential, room).seat.id);
   }
   displayArtwork(playbackId: string, kind: 'artwork' | 'artistArtwork') {
     const room = this.room();
-    if (!this.ready || this.concealPlayback || !room.playback?.revealed || room.playback.id !== playbackId) throw new AppError(403, 'This artwork is not revealed.');
+    if (!this.ready || this.concealPlayback || !room.currentId || !room.playback?.revealed || room.playback.id !== playbackId) throw new AppError(403, 'This artwork is not revealed.');
     const reference = artworkReference(room.playback.track[kind]);
     if (!reference) throw new AppError(404, 'Artwork unavailable.');
-    return { reference, context: `${room.id}:${room.currentId}` };
+    return { reference, context: catalogueScope(room, room.currentId) };
   }
   /** Backend-only input for encrypted prefetch; never exposes clear images early. */
   displayArtworkTarget() {
-    const room = this.state.room; const playback = room?.playback;
-    if (!room || !this.ready || this.concealPlayback || !playback || playback.status === 'stopped') return;
+    const room = this.currentRoom; const playback = room?.playback;
+    if (!room?.currentId || !this.ready || this.concealPlayback || !playback || playback.status === 'stopped') return;
     const references: Partial<Record<'artwork' | 'artistArtwork', string>> = {};
     for (const kind of ['artwork', 'artistArtwork'] as const) {
       const reference = artworkReference(playback.track[kind]);
       if (reference) references[kind] = reference;
     }
-    return { playbackId: playback.id, context: `${room.id}:${room.currentId}`, references };
+    return { playbackId: playback.id, context: catalogueScope(room, room.currentId), references };
   }
   async setVolume(level: number, turnId: string | null, credential?: string, playbackId?: string, volumeRevision?: string) {
     return operation('volume', () => this.audio(async () => {
-      await this.inspect(() => {
+      await this.inspect(room => {
         if (!Number.isInteger(level) || level < 0 || level > 100) throw new AppError(400, 'Choose a volume from 0 to 100.');
-        if ((this.state.room?.turnId ?? null) !== turnId) throw new AppError(409, 'The turn changed. Review the current volume.');
+        if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Review the current volume.');
         if (volumeRevision !== undefined && volumeRevision !== this.adapter.volume?.revision) throw new AppError(409, 'The volume destination changed. Refresh before trying again.');
         if (credential !== undefined) {
-          const room = this.room(); this.current(credential, turnId!, room); this.expectedPlayback(room, playbackId ?? null);
+          this.current(credential, turnId, room); this.expectedPlayback(room, playbackId ?? null);
           if (!room.playback || room.playback.status === 'stopped') throw new AppError(409, 'Play a track before changing volume.');
         }
         if (!this.adapter.setVolume || !this.adapter.volume?.available) throw new AppError(422, 'Volume control is unavailable for this destination.');
@@ -463,22 +454,9 @@ export class Engine extends EventEmitter {
       await this.adapter.setVolume!(level, credential !== undefined ? playbackId : undefined); this.emit('change');
     }));
   }
-  async join(nickname: string, existingCredential?: string): Promise<string> {
-    return this.transaction(async state => {
-      const room = this.room(state);
-      if (existingCredential && room.participants.some(p => p.credentialHash === hash(existingCredential))) return existingCredential;
-      const name = nickname.trim();
-      if (!name || name.length > 40 || /[\x00-\x1f\x7f]/.test(name)) throw new AppError(400, 'Enter a display name of 1–40 characters without control characters.');
-      if (room.participants.length >= 100) throw new AppError(409, 'This room is full.');
-      const credential = secret(); const id = randomUUID();
-      room.participants.push({ id, nickname: name, credentialHash: hash(credential) }); room.active.push(id);
-      if (!room.currentId) { room.currentId = id; room.turnId = randomUUID(); }
-      return credential;
-    });
-  }
   async reorder(ids: string[], revision: number): Promise<void> {
-    return this.transaction(async state => {
-      const room = this.room(state); this.expected(room, revision);
+    return this.transaction(async room => {
+      this.expected(room, revision);
       if (ids.length !== room.active.length || new Set(ids).size !== ids.length || ids.some(id => !room.active.includes(id))) throw new AppError(400, 'The order must contain every active participant exactly once.');
       room.active = ids;
     });
@@ -492,7 +470,7 @@ export class Engine extends EventEmitter {
       };
       await this.inspect(check);
       await this.adapter.control('stop');
-      await this.transaction(async state => { const room = this.room(state); check(room); this.rotate(room); });
+      await this.transaction(async room => { check(room); this.rotate(room); });
     }));
   }
   /** A host changes the turn or a seat's eligibility, never the saved order. */
@@ -508,8 +486,7 @@ export class Engine extends EventEmitter {
         return action === 'give' || room.currentId === id;
       });
       if (endsTurn) await this.adapter.control('stop');
-      const applied = await this.transaction(async state => {
-        const room = this.room(state);
+      const applied = await this.transaction(async room => {
         if (room.turnId !== turnId) throw new AppError(409, 'The turn changed. Review the listening order.');
         const person = room.participants.find(p => p.id === id);
         // A waiting listener may have been removed while the speaker was stopping.
@@ -534,8 +511,8 @@ export class Engine extends EventEmitter {
     const remove = (room: Room) => {
       room.active = room.active.filter(p => p !== id); room.participants = room.participants.filter(p => p.id !== id);
     };
-    return operation('remove', () => this.room().currentId !== id ? this.transaction(async state => {
-      const room = this.room(state); this.expected(room, revision);
+    return operation('remove', () => this.room().currentId !== id ? this.transaction(async room => {
+      this.expected(room, revision);
       if (!room.participants.some(p => p.id === id)) throw new AppError(404, 'Participant not found.');
       if (room.currentId === id) throw new AppError(409, 'The current participant changed. Review the listening order.');
       remove(room);
@@ -546,8 +523,7 @@ export class Engine extends EventEmitter {
         return room.turnId;
       });
       await this.adapter.control('stop');
-      await this.transaction(async state => {
-        const room = this.room(state);
+      await this.transaction(async room => {
         if (room.turnId !== turnId || room.currentId !== id) throw new AppError(409, 'The turn changed. Review the listening order.');
         this.rotate(room); if (room.currentId === id) room.currentId = null; remove(room);
       });
@@ -564,12 +540,11 @@ export class Engine extends EventEmitter {
   /** The only way to find music: artists matching a search, an artist's albums, then an album's tracks. */
   async browse(credential: string, kind: 'artists' | 'albums' | 'tracks', value: string): Promise<CatalogueBrowse> {
     if (!this.storageHealthy) throw new AppError(503, 'Room storage is unavailable.');
-    const room = this.room(); const member = this.participant(credential, room); const context = `${room.id}:${member.id}`;
+    const context = this.catalogueContext(credential);
     const catalogue = this.catalogueState;
     if (!this.catalogue?.configured || !this.catalogue.browse) throw new AppError(422, 'Finding music requires a Music Assistant connection. Ask the host to connect it in Settings.');
     const result = await this.catalogue.browse(kind, value, context);
-    const latest = this.room(); const currentMember = this.participant(credential, latest);
-    if (`${latest.id}:${currentMember.id}` !== context) throw new AppError(401, 'Room membership changed. Join again.');
+    if (this.catalogueContext(credential) !== context) throw new AppError(401, 'Room membership changed. Join again.');
     if (catalogue.configured !== this.catalogueState.configured || catalogue.revision !== this.catalogueState.revision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
     return { ...result, playbackAvailable: this.catalogueState.playbackAvailable };
   }
@@ -593,27 +568,26 @@ export class Engine extends EventEmitter {
   }
   private async playSelection(actor: PlayActor, turnId: string, previousPlaybackId: string | null, resolve: (context: string) => Promise<Track>, attempt?: { audio: boolean }): Promise<string> {
     return this.audio(async () => {
-      const member = (room: Room) => actor.kind === 'participant' ? this.participant(actor.credential, room).id : actor.target.participantId;
       const check = (room: Room) => {
-        if (actor.kind === 'participant') this.current(actor.credential, turnId, room);
-        else if (!this.autoplayAllowed(room, actor.target)) throw new AppError(409, 'The turn or the automatic play setting changed.');
+        if (actor.kind === 'autoplay' && !this.autoplayAllowed(room, actor.target)) throw new AppError(409, 'The turn or the automatic play setting changed.');
+        const id = actor.kind === 'participant' ? this.current(actor.credential, turnId, room) : actor.target.participantId;
         this.expectedPlayback(room, previousPlaybackId);
+        return catalogueScope(room, id);
       };
       const context = await this.inspect(room => {
-        check(room);
+        const scope = check(room);
         if (this.catalogue && !this.catalogue.configured) throw new AppError(422, 'Connect Music Assistant in Settings before playing.');
         if (this.catalogue?.configured && !this.catalogue.playbackAvailable) {
           if (this.catalogue.output?.name) throw new AppError(409, 'The selected speaker is not ready. Check its status in host settings and try again.');
           throw new AppError(422, 'Choose a speaker or group in Settings before playing.');
         }
-        return `${room.id}:${member(room)}`;
+        return scope;
       });
       const track = await stage('resolve', () => playbackResolution(() => resolve(context))); const id = randomUUID();
       const concealed = this.concealPlayback; const epoch = this.invalidationEpoch;
       try {
         await this.inspect(room => {
-          check(room);
-          if (`${room.id}:${member(room)}` !== context) throw new AppError(409, 'Room membership changed during lookup.');
+          if (check(room) !== context) throw new AppError(409, 'Room membership changed during lookup.');
           this.startingPlayback = { id, previousId: previousPlaybackId, turnId }; this.concealPlayback = true; this.emit('change');
         });
       } catch (error) { this.adapter.discardSelection?.(track); throw error; }
@@ -621,8 +595,8 @@ export class Engine extends EventEmitter {
       try {
         if (attempt) attempt.audio = true;
         await this.adapter.play(track, id); started = true;
-        await this.transaction(async state => {
-          const room = this.room(state); check(room);
+        await this.transaction(async room => {
+          check(room);
           if (epoch !== this.invalidationEpoch) throw new AppError(409, 'Playback changed while the track was starting.');
           room.playback = { id, turnId, track, status: 'playing', revealed: room.secretPlayback?.enabled === false };
         }, true);
@@ -677,8 +651,8 @@ export class Engine extends EventEmitter {
       const alreadyStopped = await this.inspect(room => { check(room); return room.playback!.status === 'stopped'; });
       if (actor.kind === 'host' && alreadyStopped) return;
       await this.adapter.control(action); this.controlEpoch++;
-      await this.transaction(async state => {
-        const room = this.room(state); check(room);
+      await this.transaction(async room => {
+        check(room);
         room.playback!.status = action === 'pause' ? 'paused' : action === 'resume' ? 'playing' : 'stopped';
       });
     }));
@@ -703,25 +677,25 @@ export class Engine extends EventEmitter {
     }));
   }
   async reveal(credential: string, turnId: string, playbackId: string): Promise<void> {
-    return this.transaction(async state => {
-      const room = this.room(state); this.current(credential, turnId, room); this.expectedPlayback(room, playbackId);
+    return this.transaction(async room => {
+      this.current(credential, turnId, room); this.expectedPlayback(room, playbackId);
       if (!room.playback) throw new AppError(409, 'Play a track before revealing.');
       room.playback.revealed = true;
     }, true);
   }
   private canComplete(playbackId: string) {
-    const room = this.state.room;
+    const room = this.currentRoom;
     return this.ready && room && room.playback?.id === playbackId && room.playback.turnId === room.turnId && room.playback.status === 'playing';
   }
   /** Audio lane held, owned playback already stopped. */
   private commitCompletion(playbackId: string) {
     return this.serial(async () => {
       if (!this.canComplete(playbackId)) return;
-      const state = structuredClone(this.state); const room = state.room!;
+      const room = structuredClone(this.room());
       if (room.autoplay?.mode === 'same-participant') this.rotate(room, room.currentId);
       else this.rotate(room);
       room.revision++;
-      if (!await this.commit(state, { stopOnFailure: false })) throw new AppError(503, 'Completion state could not be saved.');
+      if (!await this.commit(room, { stopOnFailure: false })) throw new AppError(503, 'Completion state could not be saved.');
       return this.autoplayTarget(room);
     });
   }

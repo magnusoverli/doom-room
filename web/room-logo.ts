@@ -1,21 +1,20 @@
 import type { RoomLogoView } from '../src/model';
 import { el } from './dom';
-import { appPath, isPublic } from './paths';
-import { requestJson } from './request';
+import { appPath } from './paths';
 
-/** The page knows the logo before its first paint; an online shell learns it after its invitation is redeemed. */
-function fromPage(): RoomLogoView | null | undefined {
+/** The page knows the logo before its first paint. */
+function fromPage(): RoomLogoView | null {
   if (typeof document === 'undefined') return null;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="doom-room-logo"]');
   if (meta?.content) return { url: meta.content, width: Number(meta.dataset.width) || 1, height: Number(meta.dataset.height) || 1 };
-  return isPublic() ? undefined : null;
+  return null;
 }
 
 let current = fromPage();
 const listeners = new Set<() => void>();
 if (current) apply();
 
-export const roomLogo = () => current ?? null;
+export const roomLogo = () => current;
 
 /** `undefined` keeps the current logo; `null` removes it. */
 export function setRoomLogo(logo: RoomLogoView | null | undefined) {
@@ -27,13 +26,6 @@ export function setRoomLogo(logo: RoomLogoView | null | undefined) {
 export function onRoomLogo(listener: () => void, signal: AbortSignal) {
   listeners.add(listener);
   signal.addEventListener('abort', () => listeners.delete(listener), { once: true });
-}
-
-/** Online guests open the room without a logo in the page; one request fills it in. */
-export async function loadRoomLogo(signal: AbortSignal) {
-  if (current !== undefined) return;
-  try { setRoomLogo((await requestJson<{ logo: RoomLogoView | null }>('/api/logo', undefined, 15_000, signal)).logo); }
-  catch { /* The page looks as it would without a logo; the next room update retries. */ }
 }
 
 /** A place for the logo. CSS draws it in the room's colours and hides it while there is none. */

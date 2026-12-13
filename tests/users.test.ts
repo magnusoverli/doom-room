@@ -1,11 +1,12 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, unlink, readdir } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { UserManager } from '../src/users.js';
 import { Engine } from '../src/engine.js';
-import { FileStore } from '../src/store.js';
+import { FileStore, newRoom } from '../src/store.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { PreparationFileStore, PreparationManager, type SavedSelection } from '../src/preparations.js';
 import { PreparationIdentity } from '../src/preparation-identity.js';
@@ -22,6 +23,20 @@ async function fixture(t: TestContext) {
   let now = Date.now(); const users = new UserManager(directory, lists, engine, () => now); await users.ready;
   t.after(() => engine.adapter.close());
   return { directory, engine, lists, users, advance(ms: number) { now += ms; } };
+}
+
+/** Reproduce the files from a browser-only installation before users are loaded. */
+async function legacyFixture(t: TestContext) {
+  const directory = await mkdtemp('/tmp/opencode/doom-room-legacy-');
+  const store = new FileStore(directory); const id = randomUUID();
+  const token = randomBytes(32).toString('base64url');
+  const credentialHash = createHash('sha256').update(token).digest('hex');
+  await store.save({ ...newRoom(), currentId: id, active: [id], participants: [{ id, nickname: 'Existing listener', credentialHash }] });
+  const lists = new PreparationManager(new PreparationFileStore(directory));
+  const list = await new PreparationIdentity(lists, directory).ensure(token, '');
+  const engine = new Engine(store, new FakePlayback(3600), 'http://localhost:3000'); await engine.init();
+  t.after(() => engine.adapter.close());
+  return { directory, lists, engine, token, list, store };
 }
 
 test('one permanent user has one private playlist and one seat across devices, tabs and restart', async t => {
@@ -111,10 +126,12 @@ test('logout affects one device; room removal persists until explicit rejoin and
 });
 
 test('legacy browser ownership migrates without moving list data, and old bindings cannot bypass the chosen PIN', async t => {
-  const f = await fixture(t); const member = await f.engine.join('Existing listener');
-  const old = await new PreparationIdentity(f.lists, f.directory).ensure(member, '');
-  const entry = await f.lists.add(old.credential, { id: randomUUID(), revision: 0, issuedAt: Date.now() }, selection);
-  await f.users.migrate(); const user = f.users.current(member)!;
+  const legacy = await legacyFixture(t); const { token: member, list: old } = legacy;
+  const entry = await legacy.lists.add(old.credential, { id: randomUUID(), revision: 0, issuedAt: Date.now() }, selection);
+  const f = { ...legacy, users: new UserManager(legacy.directory, legacy.lists, legacy.engine) };
+  await f.users.ready; const user = f.users.current(member)!;
+  const seat = (await f.store.load()).participants[0]!;
+  assert.equal(seat.userId, user.id); assert.equal(seat.credentialHash, '');
   assert.equal(user.pinRequired, true); assert.equal((await f.lists.read(old.credential)).upcoming[0]!.id, entry.entryId);
   await f.users.ensureList(member, old.credential); await f.users.setPin(user.id, '0123', member);
   const newDevice = await f.users.login(user.id, '0123'); const restored = await f.users.ensureList(newDevice.token, '');
@@ -122,12 +139,12 @@ test('legacy browser ownership migrates without moving list data, and old bindin
   await f.users.setPin(user.id, '5555');
   await assert.rejects(f.users.ensureList(member, old.credential), status(401));
   await assert.rejects(f.lists.read(old.credential), status(401));
-  const fresh = new UserManager(f.directory, f.lists, f.engine); await fresh.migrate();
+  const fresh = new UserManager(f.directory, f.lists, f.engine); await fresh.ready;
   assert.equal(fresh.current(member), undefined);
 });
 
 test('an authorized orphaned legacy list is adopted without nickname matching or replacing saved entries', async t => {
-  const f = await fixture(t); const old = await f.lists.createOwner();
+  const f = await fixture(t); const old = await createPlaylist(f.lists);
   await f.lists.add(old.credential, { id: randomUUID(), revision: 0, issuedAt: Date.now() }, selection);
   const user = await f.users.register('Returning', '0042', randomUUID(), old.credential);
   assert.equal((await f.users.ensureList(user.token, '')).view.ownerId, old.view.ownerId);
@@ -150,13 +167,12 @@ test('corrupt identity storage fails visibly without overwriting existing profil
 });
 
 test('interrupted migration resumes its persisted user without duplicating identities or replacing saved music', async t => {
-  const f = await fixture(t); const token = await f.engine.join('Existing listener');
-  const list = await new PreparationIdentity(f.lists, f.directory).ensure(token, '');
+  const f = await legacyFixture(t); const { token, list } = f;
   const added = await f.lists.add(list.credential, { id: randomUUID(), revision: 0, issuedAt: Date.now() }, selection);
   const link = f.engine.linkUsers.bind(f.engine);
   f.engine.linkUsers = async () => { throw new Error('Interrupted after user commit'); };
-  await assert.rejects(f.users.migrate(), /Interrupted/); f.engine.linkUsers = link;
-  const restarted = new UserManager(f.directory, f.lists, f.engine); await restarted.migrate();
+  await assert.rejects(new UserManager(f.directory, f.lists, f.engine).ready, /Interrupted/); f.engine.linkUsers = link;
+  const restarted = new UserManager(f.directory, f.lists, f.engine); await restarted.ready;
   assert.equal(restarted.directoryView().users.length, 1);
   const recovered = await restarted.ensureList(token, '');
   assert.equal(recovered.view.ownerId, list.view.ownerId); assert.equal(recovered.view.upcoming[0]!.id, added.entryId);
@@ -205,8 +221,8 @@ test('permanent deletion removes the user, playlist and seat while keeping other
 });
 
 test('interrupted deletion stays revoked across restart, appears only to the host, and finishes on explicit retry', async t => {
-  const f = await fixture(t); const token = await f.engine.join('Legacy listener');
-  const old = await new PreparationIdentity(f.lists, f.directory).ensure(token, ''); await f.users.migrate();
+  const legacy = await legacyFixture(t); const { token, list: old } = legacy;
+  const f = { ...legacy, users: new UserManager(legacy.directory, legacy.lists, legacy.engine) }; await f.users.ready;
   const user = f.users.current(token)!;
   await assert.rejects(f.users.deleteUser(user.id, async () => { throw new AppError(503, 'Disk temporarily unavailable'); }), status(503));
   assert.equal(f.users.current(token), undefined); assert.equal(f.users.directoryView().users.length, 0);

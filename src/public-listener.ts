@@ -1,13 +1,11 @@
-import express, { type Request, type Response } from 'express';
+import express, { type Response } from 'express';
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, RequestListener } from 'node:http';
-import { grantLifetime, type OnlineAccess } from './online-access.js';
+import type { OnlineAccess } from './online-access.js';
 import { RateLimiter, isLoopbackPeer, readCookie } from './http-guards.js';
 
-/** `authorized`: the invitation cookie is valid. The page shell exposes only this yes/no. */
-const contexts = new WeakMap<IncomingMessage, { origin: string; session: string; authorized: boolean }>();
+const contexts = new WeakMap<IncomingMessage, { origin: string; client: string }>();
 export const publicContext = (request: IncomingMessage) => contexts.get(request);
-const cookieName = '__Host-doom_room_online';
-export const onlineCookie = (req: IncomingMessage) => readCookie(req, cookieName);
 const readRoutes = [
   /^\/api\/browser-speaker\/(?:info|session\/[a-f0-9-]{36})$/,
   /^\/api\/participant\/browser-speaker\/session\/[a-f0-9-]{36}$/,
@@ -51,7 +49,7 @@ export function publicListener(handler: RequestListener, online: OnlineAccess) {
   const limited = (key: string, maximum: number) => { rates.prune(); return rates.hit(key, maximum) !== 'ok'; };
   const revoke = () => { for (const response of active) response.destroy(); };
   online.on('revoke', revoke);
-  gateway.use((req, res, next) => {
+  gateway.use((req, res) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
       'Strict-Transport-Security': 'max-age=31536000', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" });
     const origin = online.origin;
@@ -65,46 +63,22 @@ export function publicListener(handler: RequestListener, online: OnlineAccess) {
     }
     const write = !['GET', 'HEAD'].includes(req.method);
     if (write && (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site')) { res.status(403).json({ error: 'Cross-origin controls are not allowed.' }); return; }
-    const grant = onlineCookie(req);
-    const authorized = online.authorized(grant);
-    // Only invited guests draw on the shared budget for actions. The address is public, so
-    // requests without an invitation are turned away below without spending anything a guest needs.
-    if (write && authorized && limited('writes', 600)) { res.status(429).set('Retry-After', '60').json({ error: 'Too many requests. Wait a minute.' }); return; }
-    if (authorized) {
-      const expiry = setTimeout(() => res.destroy(), Math.max(1, Number(grant.split('.')[0]) - Date.now())); expiry.unref();
-      res.once('close', () => clearTimeout(expiry));
-    }
-    if (path === '/api/online/redeem' && req.method === 'POST') {
-      if (!req.is('application/json')) { res.status(415).json({ error: 'Send JSON.' }); return; }
-      next(); return;
-    }
-    if (path === '/api/online/session' && req.method === 'GET') { res.status(authorized ? 200 : 401).json({ ok: authorized }); return; }
     if (!publicRoute(req.method, path)) { res.status(404).json({ error: 'Page not found.' }); return; }
-    // The shell contains no room data. It redeems the fragment before starting any room requests.
-    const shell = ['GET', 'HEAD'].includes(req.method) && (['/', '/join', '/participant', '/user/settings', '/display'].includes(path) || path.startsWith('/assets/'));
-    if (!shell && !authorized) { res.status(401).json({ error: 'Open the latest invitation from your host to continue.' }); return; }
+    // Funnel peers all arrive over loopback. Use existing cookies only to split rate
+    // budgets, never as proof of access. Fresh browsers can join without any cookie.
+    const token = readCookie(req, 'doom_room_participant') || readCookie(req, 'doom_room_browser_speaker');
+    const client = token ? createHash('sha256').update(token).digest('hex') : 'anonymous';
+    if (path.startsWith('/api/') && (limited(`${client}:${write ? 'write' : 'read'}`, write ? 240 : 1200) || write && limited('writes', 600))) {
+      res.status(429).set('Retry-After', '60').json({ error: 'Too many requests. Wait a minute.' }); return;
+    }
     if (req.method === 'POST' && /^\/api\/participant\/preparations\/uploads\/[a-f0-9-]{36}$/.test(path)) {
       const length = req.headers['content-length'];
       if (!length || !/^\d+$/.test(length)) { res.status(411).json({ error: 'Online uploads need a known file size. Select a file in your browser.' }); return; }
       if (Number(length) > 256 * 1024 * 1024) { res.status(413).json({ error: 'Online uploads support files up to 256 MiB. Use local Wi-Fi for larger files.' }); return; }
     }
-    if (!shell && limited(`session:${grant}`, req.method === 'POST' ? 240 : 1200)) { res.status(429).set('Retry-After', '60').json({ error: 'Too many requests. Wait a minute.' }); return; }
-    contexts.set(req, { origin, session: grant, authorized });
+    contexts.set(req, { origin, client });
     if (path === '/') { res.redirect('/join'); return; }
     handler(req, res);
   });
-  gateway.post('/api/online/redeem', express.json({ limit: '1kb' }), (req, res) => {
-    // Checking an invitation is one cheap comparison, so wrong guesses and real invitations are
-    // counted apart: a flood of guesses cannot keep an invited friend out.
-    const busy = () => { res.status(429).set('Retry-After', '60').json({ error: 'Too many attempts. Wait a minute.' }); };
-    const grant = typeof req.body?.invitation === 'string' ? online.redeem(req.body.invitation) : undefined;
-    if (!grant) {
-      if (limited('rejected-invites', 60)) { busy(); return; }
-      res.status(403).json({ error: 'This invitation is no longer valid. Ask the host for a new link.' }); return;
-    }
-    if (limited('invites', 120)) { busy(); return; }
-    res.cookie(cookieName, grant, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: grantLifetime }); res.json({ ok: true });
-  });
-  gateway.use((_error: unknown, _req: Request, res: Response, _next: express.NextFunction) => { res.status(400).json({ error: 'Invalid request.' }); });
   return { listener: gateway, close: () => { online.off('revoke', revoke); revoke(); rates.clear(); } };
 }

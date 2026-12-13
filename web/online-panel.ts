@@ -38,9 +38,8 @@ export class OnlinePanel {
     }
   }
   private poll(delay: number) { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh(); }, delay); }
-  private async change(action: 'enable' | 'disable' | 'rotate') {
+  private async change(action: 'enable' | 'disable') {
     if (this.busy || !this.view) return;
-    if (action === 'rotate' && !confirm('Replace the invitation? Previous links and online access on all guest devices will stop working. Share the new QR code or link; playlists and PINs are kept.')) return;
     if (action === 'disable' && !confirm('Turn off online invitations? Online guests will be disconnected. Local access and speaker playback will continue.')) return;
     this.generation++; this.busy = true; this.error = ''; this.notice = ''; this.render();
     try { this.view = await requestJson<OnlineView>('/api/host/online', { action, revision: this.view.revision }, 15_000, this.signal); }
@@ -49,14 +48,14 @@ export class OnlinePanel {
   }
   private render() {
     const v = this.nodes;
-    const content: Node[] = [v.el('title', 'h2', 'Online invitations'), v.el('intro', 'p', 'Friends scan the room QR code or open your invitation on any Wi-Fi or mobile data. They do not need Tailscale or a Home Assistant account.', 'muted')];
+    const content: Node[] = [v.el('title', 'h2', 'Online invitations'), v.el('intro', 'p', 'When enabled, anyone with the public address can see the room, view participant names and join. Guests can bookmark the link or scan the QR code on any network.', 'muted')];
     if (!inIngress()) { content.push(v.el('ha', 'p', 'Open Doom Room from Home Assistant to enable and manage online invitations.')); children(this.element, ...content); return; }
     if (this.error) { const error = v.el('error', 'p', this.error, 'error'); attr(error, 'role', 'alert'); content.push(error); }
     const view = this.view;
     if (!view) content.push(v.el('loading', 'p', 'Loading online settings…'));
     else {
       const status = v.el('status', 'p', view.message); attr(status, 'role', 'status'); content.push(status);
-      const button = (id: string, label: string, action: 'enable' | 'disable' | 'rotate') => {
+      const button = (id: string, label: string, action: 'enable' | 'disable') => {
         const node = v.el(id, 'button', this.busy ? 'Saving…' : label, action === 'enable' ? '' : 'secondary'); prop(node, 'type', 'button'); prop(node, 'disabled', this.busy || !view.available || Boolean(this.error)); node.onclick = () => { void this.change(action); }; return node;
       };
       if (!view.available) content.push(v.el('unavailable', 'p', 'The connector is included in the Home Assistant app image. Update the app if this installation is missing it.', 'muted'));
@@ -85,11 +84,11 @@ export class OnlinePanel {
         if (view.status === 'ready' && view.network) content.push(v.el('network', 'p', onlineConnection(view.network), 'muted small'));
         if (view.keyExpiry && Number.isFinite(Date.parse(view.keyExpiry)) && Date.parse(view.keyExpiry) > 0) content.push(v.el('expiry', 'p', `Tailscale device authorization expires ${new Date(view.keyExpiry).toLocaleDateString()}. Renew it in Tailscale, or disable key expiry for this trusted device in its device settings.`, 'muted small'));
         const admin = v.el('admin', 'a', 'Tailscale device settings', 'inline-link'); attr(admin, 'href', 'https://login.tailscale.com/admin/machines'); prop(admin, 'target', '_blank'); prop(admin, 'rel', 'noopener noreferrer'); content.push(admin);
-        content.push(button('rotate', 'Replace invitation', 'rotate'), button('disable', 'Turn off online invitations', 'disable'));
+        content.push(button('disable', 'Turn off online invitations', 'disable'));
       }
     }
     if (this.notice) { const note = v.el('notice', 'p', this.notice); attr(note, 'role', 'status'); content.push(note); }
-    content.push(v.el('privacy', 'p', 'An invitation grants access to the room; keep it private. Replace it to revoke old links and online guest sessions. Host administration stays in Home Assistant. Music Assistant and the speaker still need to reach each other locally.', 'muted small'));
+    content.push(v.el('privacy', 'p', 'Turn off online invitations to disconnect online guests. Host controls stay off the public address. Existing playlists still require a remembered browser or PIN.', 'muted small'));
     children(this.element, ...content);
   }
 }

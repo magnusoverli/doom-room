@@ -60,6 +60,9 @@ test('HTTP cookies, input validation, role privacy, and filtered/revocable event
   assert.equal(host.displayUrl, base + '/display'); assert.equal(host.joinUrl, base + '/join');
   const display = await request('/api/display/state'); assert.equal(display.status, 200); assert.equal(display.headers.get('set-cookie'), null);
   const displayCookie = ''; // Fresh displays need no authentication or preexisting cookie.
+  for (const nickname of ['', ' ', 'x'.repeat(41), 'bad\x00name']) {
+    assert.equal((await request('/api/participant/join', { nickname, pin: '1234' })).status, 400);
+  }
   const joinGuest = async (nickname: string) => {
     const response = await request('/api/participant/join', { nickname, pin: '1234' });
     assert.equal(response.status, 200); const cookie = response.headers.get('set-cookie')!;

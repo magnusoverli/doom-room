@@ -4,7 +4,7 @@ import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { BrowserSpeakers, requestSpeakerCookie, speakerCookie, speakerPath, speakerRegistration, type SpeakerContext } from './browser-speakers.js';
 import { ingressContext } from './ingress.js';
-import { publicContext, onlineCookie } from './public-listener.js';
+import { publicContext } from './public-listener.js';
 import type { OnlineAccess } from './online-access.js';
 import { AppError } from './model.js';
 import { jsonBody } from './http-utils.js';
@@ -16,9 +16,9 @@ export function speakerContext(req: IncomingMessage, kind: SpeakerContext['kind'
   // This also rejects requests from older pages that still initialize audio.
   if (kind === 'ingress') return;
   if (kind === 'public') {
-    const origin = online?.origin; const grant = onlineCookie(req);
-    if (!online || !origin || !isLoopbackPeer(req) || req.headers.host !== new URL(origin).host || !online.authorized(grant)) return;
-    return { kind, origin, base: '', valid: () => online.origin === origin && online.authorized(grant) };
+    const origin = online?.origin;
+    if (!origin || !isLoopbackPeer(req) || req.headers.host !== new URL(origin).host) return;
+    return { kind, origin, base: '', valid: () => online?.origin === origin };
   }
   const host = req.headers.host;
   if (!directHosts(guestOrigin, port).includes(host ?? '')) return;

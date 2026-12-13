@@ -1,15 +1,16 @@
+import { listeners } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
-import { stateSchema, type State, type Track } from '../src/model.js';
-import type { Store } from '../src/store.js';
+import { roomSchema, type Room, type Track } from '../src/model.js';
+import { newRoom, type Store } from '../src/store.js';
 
 class MemoryStore implements Store {
-  state: State = { schema: 3, room: null };
+  state: Room = newRoom();
   saves = 0;
-  async load() { return stateSchema.parse(structuredClone(this.state)); }
-  async save(state: State) { this.state = structuredClone(state); this.saves++; }
+  async load() { return roomSchema.parse(structuredClone(this.state)); }
+  async save(state: Room) { this.state = structuredClone(state); this.saves++; }
 }
 class ObservedAdapter extends FakePlayback {
   id = ''; sample: { elapsed: number; duration: number } | null = { elapsed: 0, duration: 100 };
@@ -21,7 +22,8 @@ const secrets = ['Northern Lights', 'The Paper Satellites', 'After the Winter', 
 async function fixture() {
   const store = new MemoryStore(); const adapter = new ObservedAdapter(100);
   const engine = new Engine(store, adapter, 'http://localhost:3000'); await engine.init();
-  const credential = await engine.join('Listener'); const other = await engine.join('Next');
+  const people = listeners(engine);
+  const credential = await people.join('Listener'); const other = await people.join('Next');
   const host = () => engine.view({ kind: 'host' }); const display = () => engine.view({ kind: 'display' });
   const own = () => engine.view({ kind: 'participant', credential });
   const waiting = () => engine.view({ kind: 'participant', credential: other });
@@ -39,7 +41,7 @@ test('secret playback defaults on and keeps the hidden-until-revealed workflow',
   assert.equal(f.own().secretPlayback, true); assert.equal(f.waiting().secretPlayback, true);
   await f.play();
   assert.equal(f.display().nowPlaying?.revealed, false); assert.equal(f.display().progress?.autoRevealAt, .7);
-  assert.equal(f.store.state.room?.secretPlayback, undefined, 'Nothing is written until the host changes it.');
+  assert.equal(f.store.state.secretPlayback, undefined, 'Nothing is written until the host changes it.');
   await f.tick(70); assert.equal(shown(f.display()), 'Northern Lights');
 });
 
@@ -64,7 +66,7 @@ test('switching off reveals the current song in the same save; switching on keep
   await f.play(); assert.equal(f.display().nowPlaying?.revealed, false);
   const saves = f.store.saves;
   await f.engine.setSecretPlayback(false, 0);
-  assert.equal(f.store.saves, saves + 1); assert.equal(f.store.state.room?.playback?.revealed, true);
+  assert.equal(f.store.saves, saves + 1); assert.equal(f.store.state.playback?.revealed, true);
   assert.equal(shown(f.display()), 'Northern Lights'); assert.equal(f.display().progress?.autoRevealAt, undefined);
   await f.engine.setSecretPlayback(true, 1);
   assert.equal(shown(f.display()), 'Northern Lights'); assert.equal(f.own().secretPlayback, true);

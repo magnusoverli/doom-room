@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
 import { UserPictureFiles, UserPictures, prepareUserPicture, type PictureFiles } from '../src/user-pictures.js';
 import { pictureVersion } from '../src/user-picture-format.js';
-import { AppError, type State, type UserDirectory } from '../src/model.js';
+import { AppError, type Room, type UserDirectory } from '../src/model.js';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { createApp } from '../src/http.js';
@@ -95,9 +95,9 @@ async function appFixture(t: TestContext, inOrder = true, files = new MemoryPict
     id: person.id, nickname: person.nickname, pin: null, version: 1, legacyListHashes: [], failures: 0, blockedUntil: 0,
     sessions: [{ hash: createHash('sha256').update(person.token).digest('hex'), expires: Date.now() + 60_000 }],
   })) }));
-  let state: State = { schema: 3, room: { id: randomUUID(), revision: 0, turnId: randomUUID(),
+  let state: Room = { id: randomUUID(), revision: 0, turnId: randomUUID(),
     participants: inOrder ? people.map(({ id, nickname }) => ({ id, nickname, userId: id, credentialHash: '' })) : [],
-    active: inOrder ? people.map(person => person.id) : [], currentId: inOrder ? people[0]!.id : null, playback: null } };
+    active: inOrder ? people.map(person => person.id) : [], currentId: inOrder ? people[0]!.id : null, playback: null };
   const server = createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const origin = `http://127.0.0.1:${port}`;
   const engine = new Engine({ async load() { return structuredClone(state); }, async save(next) { state = structuredClone(next); } }, new FakePlayback(3600), origin); await engine.init();

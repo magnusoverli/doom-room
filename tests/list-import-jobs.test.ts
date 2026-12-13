@@ -1,3 +1,4 @@
+import { createPlaylist } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +22,7 @@ const list = (count: number) => ({ list: { name: 'Best of 2025', year: 2025 }, l
   songs: Array.from({ length: count }, (_, index) => song(index + 1)) });
 
 async function fixture(find: (song: SharedSong) => Promise<SavedSelection | undefined>) {
-  const preparations = new PreparationManager(new MemoryStore()); const owner = await preparations.createOwner();
+  const preparations = new PreparationManager(new MemoryStore()); const owner = await createPlaylist(preparations);
   const imports = new ListImports(preparations, find);
   const finished = async () => { for (let i = 0; i < 500; i++) { const view = await imports.current(owner.credential); if (view?.finished) return view; await delay(5); } throw new Error('Import did not finish'); };
   return { preparations, owner, imports, finished, titles: async () => (await preparations.read(owner.credential)).upcoming.map(entry => entry.title) };
@@ -45,7 +46,7 @@ test('one import per person at a time, visible only with the playlist’s creden
   const f = await fixture(async item => { await gate; return selection(item.title); });
   await f.imports.start(f.owner.credential, list(3));
   await assert.rejects(f.imports.start(f.owner.credential, list(3)), (error: unknown) => error instanceof AppError && error.status === 409);
-  const other = await f.preparations.createOwner();
+  const other = await createPlaylist(f.preparations);
   assert.equal(await f.imports.current(other.credential), null);
   release(); assert.equal((await f.finished()).added, 3);
 });

@@ -33,7 +33,7 @@ MA **2.10.9** has schema 65 and `aiosendspin[server]==10.2.1`. Its authenticated
 
 ## Access and testing
 
-Audio travels through Doom Room's direct LAN or Funnel address. Ingress rejects browser-speaker API requests and audio WebSocket connections, including attempts from older open pages. The MA account token stays on the backend. Public upgrades require both a valid invitation and a browser session. Invitation revocation, logout and connection replacement close affected audio connections.
+Audio travels through Doom Room's direct LAN or Funnel address. Ingress rejects browser-speaker API requests and audio WebSocket connections, including attempts from older open pages. The MA account token stays on the backend. Public upgrades require the configured online origin and the browser speaker's own device cookie and active lease. Disabling online access, logout and connection replacement close affected audio connections.
 
 ## Automatic audio quality and bandwidth
 
@@ -64,8 +64,8 @@ The existing host browser-speaker API includes `audio` (client-reported codec, r
 
 `web/sendspin-extension.ts` uses **Sendspin JS 6.1.0**. Format recovery uses the SDK’s public `supportedFormats` and `setPreferredFormat` APIs; a server that ignores the preference gets one reconnect advertising the remaining verified codecs. Instance-scoped hooks observe decoder health, select software decoding and refresh the hello codec list on reconnect. Contract tests exercise these hooks against the pinned SDK.
 
-Automated coverage includes real software Opus decoding, browser exclusions, failed probes, decoder starvation versus network gaps, bounded jitter adjustments, same-identity recovery, ignored format requests, cancellation, relay ordering/backpressure/stalls, telemetry authorization and invitation revocation. Audible playback, native browser decoding, background/lock-screen behaviour and mixed-protocol group synchronization still need installed-system acceptance. Browser tests are opt-in; Node tests do not establish browser compatibility.
+Automated coverage includes real software Opus decoding, browser exclusions, failed probes, decoder starvation versus network gaps, bounded jitter adjustments, same-identity recovery, ignored format requests, cancellation, relay ordering/backpressure/stalls, telemetry authorization and disabling online access. Audible playback, native browser decoding, background/lock-screen behaviour and mixed-protocol group synchronization still need installed-system acceptance. Browser tests are opt-in; Node tests do not establish browser compatibility.
 
-**Invited browsers are trusted Sendspin clients.** The protocol includes track metadata and playback-control capabilities. Doom Room's interface still follows its reveal/turn rules, but those rules are not a security boundary against an invited client inspecting or using Sendspin directly. Local browser identity is scoped to the installation/MA source and browser origin.
+**Browser speakers are trusted Sendspin clients.** The protocol includes track metadata and playback-control capabilities. Doom Room's interface still follows its reveal/turn rules, but those rules are not a security boundary against a client inspecting or using Sendspin directly. Local browser identity is scoped to the installation/MA source and browser origin.
 
 Automated tests cover device labels and stable names, bounded player-configuration updates and retries, automatic startup without waiting for audio permission, retained player lifetimes, standby tabs, reconnect/cancellation, HTTP/WebSocket authorization, pairing identity binding, schema/server checks and revocation. Actual sound, real MA pairing/groups and HA/Funnel/mobile behavior still require [installed-system testing](testing.md).

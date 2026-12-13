@@ -4,7 +4,7 @@ import { test } from './app-fixture';
 test('mobile selections remain accessible and source choices fit narrow screens without shortcuts', async ({ page, isolatedApp }) => {
   const post = (path: string, data: unknown) => page.request.post(path, { data, headers: { Origin: isolatedApp.origin } });
   await post('/api/host/integrations/save', { url: isolatedApp.musicAssistantOrigin, accessToken: 'browser-test-token', revision: 0 });
-  await isolatedApp.engine.join('Current'); await post('/api/participant/join', { pin: '1234', nickname: 'Waiting' });
+  await isolatedApp.join('Current'); await post('/api/participant/join', { pin: '1234', nickname: 'Waiting' });
   await page.setViewportSize({ width: 320, height: 568 }); await page.goto('/participant');
   const shortcuts = page.getByRole('navigation', { name: 'Your music shortcuts' });
   await expect(shortcuts).toBeHidden();
@@ -27,7 +27,7 @@ test('mobile selections remain accessible and source choices fit narrow screens 
 });
 
 test('mobile removes the turn-status row without changing desktop geometry or the accessible heading', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('Current');
+  await isolatedApp.join('Current');
   await page.request.post('/api/participant/join', { data: { pin: '1234', nickname: 'Waiting' }, headers: { Origin: isolatedApp.origin } });
   await page.setViewportSize({ width: 1100, height: 1000 }); await page.goto('/participant');
   const hero = page.locator('.participant-hero');

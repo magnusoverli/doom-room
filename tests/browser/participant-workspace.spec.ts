@@ -186,13 +186,13 @@ test('owner and room updates preserve search/caret, expanded list scroll, and th
     await openSearch(page);
     const input = page.getByRole('searchbox', { name: 'Search catalogue' }); await input.fill('Still searching');
     await input.evaluate(node => (node as HTMLInputElement).setSelectionRange(2, 7));
-    let session = await (await host.request.get('/api/host/state')).json();
-    session = await (await r.post('/api/host/reorder', { ids: session.active.map((person: { id: string }) => person.id), revision: session.revision })).json();
+    let room = await (await host.request.get('/api/host/state')).json();
+    room = await (await r.post('/api/host/reorder', { ids: room.active.map((person: { id: string }) => person.id), revision: room.revision })).json();
     await expect(input).toBeFocused(); await expect(input).toHaveValue('Still searching');
     expect(await input.evaluate(node => [(node as HTMLInputElement).selectionStart, (node as HTMLInputElement).selectionEnd])).toEqual([2, 7]);
     await expect(page.getByRole('button', { name: /^(Open|Close) list$/ })).toHaveCount(0);
     await expect(page.locator('header')).toHaveAttribute('data-same-node', 'yes');
-    await r.post('/api/host/remove', { id: session.current.id, revision: session.revision });
+    await r.post('/api/host/remove', { id: room.current.id, revision: room.revision });
     await expect(page.getByRole('status').filter({ hasText: 'You’re no longer in the listening order.' })).toBeVisible();
     await expect(page.locator('.music-workspace, .preparation-list')).toHaveCount(0);
     expect((await (await page.request.get('/api/participant/preparations/state')).json()).upcoming).toHaveLength(25);

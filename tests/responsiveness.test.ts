@@ -1,3 +1,4 @@
+import { listeners, createPlaylist } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -103,12 +104,13 @@ test('revealing times preserves the visible bar and ordinary timing corrections 
 test('slow Play, Pause and Finish do not occupy the room lane or overwrite concurrent joins/order', async t => {
   const dir = await mkdtemp('/tmp/opencode/doom-room-room-lanes-'); const demo = new FakePlayback(3600); t.after(() => demo.close());
   const engine = new Engine(new FileStore(dir), demo, 'http://localhost:3000'); await engine.init();
-  const credential = await engine.join('Current'); await engine.join('Waiting');
+  const people = listeners(engine);
+  const credential = await people.join('Current'); await people.join('Waiting');
   const host = () => engine.view({ kind: 'host' }); const turn = host().turnId!;
   const original = demo.play.bind(demo); const playing = gate(); t.after(playing.release);
   demo.play = async (track, id) => { playing.enter(); await playing.pending; await original(track, id); };
   const play = engine.play(credential, turn, null, 'demo:aurora'); await playing.entered;
-  const joined = engine.join('Late');
+  const joined = people.join('Late');
   assert.equal(await Promise.race([joined.then(() => 'joined'), delay(1000, 'blocked')]), 'joined');
   const ids = host().active!.map(person => person.id).reverse(); await engine.reorder(ids, host().revision);
   playing.release(); await play;
@@ -120,7 +122,7 @@ test('slow Play, Pause and Finish do not occupy the room lane or overwrite concu
     demo.control = async command => { held.enter(); await held.pending; await control(command); };
     const mutation = action === 'pause' ? engine.control(credential, turn, id, action) : engine.advance(turn);
     await held.entered;
-    assert.equal(await Promise.race([engine.join(`During ${action}`).then(() => 'joined'), delay(1000, 'blocked')]), 'joined');
+    assert.equal(await Promise.race([people.join(`During ${action}`).then(() => 'joined'), delay(1000, 'blocked')]), 'joined');
     held.release(); await mutation;
   }
   assert.equal(host().active!.length, 5); assert.notEqual(host().turnId, turn);
@@ -128,7 +130,7 @@ test('slow Play, Pause and Finish do not occupy the room lane or overwrite concu
 
 test('private snapshots reuse validated immutable state but detect external replacement/corruption and never share mutable loads', async () => {
   const dir = await mkdtemp('/tmp/opencode/doom-room-list-cache-'); const store = new PreparationFileStore(dir); const manager = new PreparationManager(store);
-  const owner = await manager.createOwner(); const first = await store.snapshot(owner.view.ownerId);
+  const owner = await createPlaylist(manager); const first = await store.snapshot(owner.view.ownerId);
   assert.equal(await store.snapshot(owner.view.ownerId), first);
   assert.ok(Object.isFrozen(first)); assert.ok(Object.isFrozen(first!.entries));
   const mutable = await store.load(owner.view.ownerId); mutable!.revision = 123;
@@ -141,7 +143,7 @@ test('private snapshots reuse validated immutable state but detect external repl
 
 test('private reads remain available during a reserved saved Play, but review, edits and duplicate Play cannot release it', async t => {
   const dir = await mkdtemp('/tmp/opencode/doom-room-list-reservation-'); const manager = new PreparationManager(new PreparationFileStore(dir));
-  const owner = await manager.createOwner();
+  const owner = await createPlaylist(manager);
   const selected: SavedSelection = { source: 'demo', trackId: 'demo:aurora', metadata: { title: 'Private', artist: '', album: '', version: '', provider: 'Demo', duration: 60 } };
   const operation = (revision: number) => ({ id: randomUUID(), issuedAt: Date.now(), revision });
   const added = await manager.add(owner.credential, operation(0), selected);
@@ -160,7 +162,7 @@ test('private reads remain available during a reserved saved Play, but review, e
 
 test('private revocation during a saved start cannot disclose a cached list or consume its retained review marker', async t => {
   const dir = await mkdtemp('/tmp/opencode/doom-room-list-revoked-start-'); const store = new PreparationFileStore(dir); const manager = new PreparationManager(store);
-  const owner = await manager.createOwner();
+  const owner = await createPlaylist(manager);
   const selected: SavedSelection = { source: 'demo', trackId: 'demo:aurora', metadata: { title: 'Private', artist: '', album: '', version: '', provider: 'Demo', duration: 60 } };
   const added = await manager.add(owner.credential, { id: randomUUID(), issuedAt: Date.now(), revision: 0 }, selected);
   const held = gate(); t.after(held.release);

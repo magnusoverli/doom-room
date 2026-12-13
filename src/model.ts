@@ -74,8 +74,8 @@ function validPlacement(room: z.infer<typeof roomShape>, placements: string[]) {
     (!room.playback || Boolean(room.currentId && room.playback.turnId === room.turnId));
 }
 export const roomSchema = roomShape.refine(room => validPlacement(room, room.active), 'Invalid persistent turn state.');
+/** On-disk envelope only. Older empty installations may have a null room. */
 export const stateSchema = z.object({ schema: z.literal(3), room: roomSchema.nullable() }).strict();
-export type State = z.infer<typeof stateSchema>;
 export type Room = z.infer<typeof roomSchema>;
 export type Role = { kind: 'host' } | { kind: 'display' } | { kind: 'participant'; credential: string };
 
@@ -83,7 +83,7 @@ export type Person = { id: string; nickname: string; avatarUrl?: string; turnsPa
 export type TurnAction = 'give' | 'pause' | 'resume';
 export type UserProfile = Person & { pinRequired: boolean; deletionPending?: boolean };
 export type UserDirectory = { users: UserProfile[]; current: UserProfile | null };
-export type ListeningOrderView = { epoch?: string; roomId: string | null; revision: number; current: Person | null; next: Person | null; rotation: Person[]; playbackStatus: NonNullable<View['playbackStatus']> };
+export type ListeningOrderView = { epoch?: string; roomId: string; revision: number; current: Person | null; next: Person | null; rotation: Person[]; playbackStatus: NonNullable<View['playbackStatus']> };
 export type RotationPosition = { seat: number; total: number; turnsUntil: number | null };
 export type VolumeState = { available: boolean; level: number | null; revision?: string; pending?: boolean; generation?: number };
 /** Public output identity/health only; never a queue payload or current recording. */
@@ -100,7 +100,7 @@ export type GuestAccess = { status: 'ready' | 'checking' | 'unavailable' | 'ambi
 export type RoomLogoView = { url: string; width: number; height: number };
 export type View = {
   /** The server run this view comes from: revisions are only compared within one run. */
-  epoch?: string; connected: boolean; roomId: string | null;
+  epoch?: string; connected: boolean; roomId: string;
   playbackAvailable?: boolean;
   output?: OutputState;
   playbackStatus?: 'idle' | 'playing' | 'paused' | 'unavailable';

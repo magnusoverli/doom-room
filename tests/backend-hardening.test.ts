@@ -1,3 +1,5 @@
+import { listeners, registerListener, createPlaylist } from './fixtures/listeners.js';
+import { UserManager } from '../src/users.js';
 import { findTrack } from './fixtures/find-track.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +40,8 @@ async function live(t: TestContext, afterSave = () => {}) {
   const adapter = new ManagedPlayback(manager, 60_000);
   const engine = new Engine(new FileStore(directory), adapter, 'http://localhost:3000', manager); await engine.init();
   t.after(async () => { adapter.close(); manager.close(); remote.close(); await rm(directory, { recursive: true, force: true }); });
-  const credential = await engine.join('Current'); const turn = engine.view({ kind: 'host' }).turnId!;
+  const users = new UserManager(directory, new PreparationManager(new PreparationFileStore(directory)), engine);
+  const credential = await registerListener(engine, users, 'Current'); const turn = engine.view({ kind: 'host' }).turnId!;
   const track = await findTrack(engine, credential, 'fixture');
   return { remote, directory, file, manager, adapter, engine, credential, turn, track };
 }
@@ -47,12 +50,13 @@ test('playback recovery leaves the watchdog live, membership/catalogue available
   const f = await live(t); const server = createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const origin = `http://127.0.0.1:${port}`;
   const http = createApp(f.engine, { port, listenHost: '127.0.0.1', guestUrl: origin, dataDir: f.directory }, 'web', f.manager);
+  const waiting = await http.users.register('During recovery', '1234');
   server.on('request', http.app); t.after(() => { http.close(); server.closeAllConnections(); server.close(); });
   f.remote.failNextPlaybackVerification(); await assert.rejects(f.engine.play(f.credential, f.turn, null, f.track.id));
   f.remote.fail(false); await f.manager.check(f.manager.view().revision);
   const response = await fetch(origin + '/api/health'); assert.equal(response.status, 200);
   assert.equal((await response.json()).playbackAvailable, false);
-  await f.engine.join('During recovery'); assert.ok(await findTrack(f.engine, f.credential, 'fixture'));
+  await f.engine.joinUser(waiting.user.id, waiting.token); assert.ok(await findTrack(f.engine, f.credential, 'fixture'));
   assert.equal(f.adapter.ownsPlayback, true); assert.equal(f.manager.output.state, 'recovery');
   await assert.rejects(f.engine.play(f.credential, f.turn, null, f.track.id));
   assert.equal(f.remote.calls.filter(call => call.command === 'player_queues/play_media').length, 1);
@@ -88,7 +92,8 @@ test('an ambiguous first connection save cannot fall back to demo playback', asy
   await manager.init(); const adapter = new ManagedPlayback(manager);
   const engine = new Engine(new FileStore(directory), adapter, 'http://localhost:3000', manager); await engine.init();
   t.after(async () => { adapter.close(); manager.close(); await rm(directory, { recursive: true, force: true }); });
-  const member = await engine.join('Current'); const turn = engine.view({ kind: 'host' }).turnId!;
+  const people = listeners(engine);
+  const member = await people.join('Current'); const turn = engine.view({ kind: 'host' }).turnId!;
   await assert.rejects(manager.save('http://127.0.0.1:1', 'synthetic-token', 0));
   assert.equal(manager.view().status, 'error'); assert.equal(engine.playbackAvailable, false);
   await assert.rejects(engine.play(member, turn, null, 'demo:aurora')); assert.equal(adapter.ownsPlayback, false);
@@ -125,7 +130,7 @@ test('work queues run a bounded number of jobs at once and drop waiting work who
 
 test('private capture releases the owner lane, coalesces retries and drains the eventual commit', async t => {
   const directory = await mkdtemp('/tmp/opencode/doom-room-capture-'); t.after(() => rm(directory, { recursive: true, force: true }));
-  const manager = new PreparationManager(new PreparationFileStore(directory)); const owner = await manager.createOwner(); const held = gate(); t.after(held.release);
+  const manager = new PreparationManager(new PreparationFileStore(directory)); const owner = await createPlaylist(manager); const held = gate(); t.after(held.release);
   const operation = edit(0); let captures = 0;
   const capture = () => manager.addCaptured(owner.credential, operation, 'reference', async () => { captures++; held.enter(); await held.pending; return selected; });
   const first = capture(); await held.entered; const retry = capture();
@@ -140,13 +145,13 @@ test('private capture releases the owner lane, coalesces retries and drains the 
 
 test('capture reauthorizes and checks the current list after provider work', async t => {
   const directory = await mkdtemp('/tmp/opencode/doom-room-capture-revocation-'); t.after(() => rm(directory, { recursive: true, force: true }));
-  const store = new PreparationFileStore(directory); const manager = new PreparationManager(store); const owner = await manager.createOwner();
+  const store = new PreparationFileStore(directory); const manager = new PreparationManager(store); const owner = await createPlaylist(manager);
   const held = gate(); t.after(held.release);
   const adding = manager.addCaptured(owner.credential, edit(0), 'reference', async () => { held.enter(); await held.pending; return selected; });
   const rejected = assert.rejects(adding, /selections are unavailable/); await held.entered;
   const state = (await store.load(owner.view.ownerId))!; state.credentials[0]!.hash = '0'.repeat(64); await store.save(state);
   held.release(); await rejected;
-  const replacement = await manager.createOwner();
+  const replacement = await createPlaylist(manager);
   const stale = gate(); t.after(stale.release); const view = await manager.read(replacement.credential);
   const pending = manager.addCaptured(replacement.credential, edit(view.revision), 'reference', async () => { stale.enter(); await stale.pending; return selected; });
   await stale.entered;
@@ -157,7 +162,7 @@ test('capture reauthorizes and checks the current list after provider work', asy
 
 test('completed upload deletions are not retried; legacy tombstones migrate in bounded durable batches', async t => {
   const directory = await mkdtemp('/tmp/opencode/doom-room-cleanup-batches-'); t.after(() => rm(directory, { recursive: true, force: true }));
-  const store = new PreparationFileStore(directory); const manager = new PreparationManager(store); const owner = await manager.createOwner();
+  const store = new PreparationFileStore(directory); const manager = new PreparationManager(store); const owner = await createPlaylist(manager);
   const state = (await store.load(owner.view.ownerId))!; state.deletedUploads = Array.from({ length: 20 }, () => randomUUID()); await store.save(state);
   const calls: string[] = []; const remove = async (_owner: string, asset: string) => { calls.push(asset); };
   await manager.cleanupDeletedUploads(owner.credential, remove); assert.equal(calls.length, 16);

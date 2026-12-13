@@ -109,8 +109,8 @@ test('tabbing out of the menu exposes the focused join field and Escape works ou
 });
 
 test('every page uses the shared header with centralized navigation, current-page semantics, and no duplicate body navigation', async ({ page }) => {
-  const session = await (await page.request.get('/api/host/state')).json();
-  for (const [path, current] of [['/', null], ['/host', 'Host desk'], ['/host/settings', 'Settings'], ['/participant', 'Your music'], ['/user/settings', 'User settings'], [session.joinUrl, null], [session.displayUrl, 'Room display']] as const) {
+  const room = await (await page.request.get('/api/host/state')).json();
+  for (const [path, current] of [['/', null], ['/host', 'Host desk'], ['/host/settings', 'Settings'], ['/participant', 'Your music'], ['/user/settings', 'User settings'], [room.joinUrl, null], [room.displayUrl, 'Room display']] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(path);
     await expect(page.getByRole('banner')).toHaveCount(1); await expect(page.locator('header[data-header="shared"]')).toHaveCount(1);
     await expect(page.getByRole('main')).toHaveCount(1);
@@ -152,8 +152,8 @@ test('every page uses the shared header with centralized navigation, current-pag
   await page.getByRole('banner').getByRole('link', { name: 'Host desk', exact: true }).click();
   await expect(page).toHaveURL('/host');
   const launch = page.locator('.host-invitations').getByRole('link', { name: 'Open room display' });
-  await expect(launch).toHaveAttribute('href', session.displayUrl); await expect(launch).toHaveAttribute('rel', 'noopener noreferrer');
-  await expect(page.locator('.host-invitations').getByRole('link', { name: 'Open guest invitation' })).toHaveAttribute('href', session.joinUrl);
+  await expect(launch).toHaveAttribute('href', room.displayUrl); await expect(launch).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(page.locator('.host-invitations').getByRole('link', { name: 'Open guest invitation' })).toHaveAttribute('href', room.joinUrl);
 });
 
 test('mobile header supports keyboard menus, stable focus across live updates, outside/Escape closing, resize, and skip navigation', async ({ page, isolatedApp }) => {
@@ -222,34 +222,34 @@ test('fullscreen is a display-only header control without writes and gracefully 
 
 test('display header stays mounted through menus/fullscreen/reveal/removal without restarting record motion or disclosing private data', async ({ browser, page: host, isolatedApp }) => {
   const post = (path: string, data: unknown) => host.request.post(path, { data, headers: { Origin: isolatedApp.origin } });
-  let session = await (await host.request.get('/api/host/state')).json(); const participantContext = await browser.newContext(); const displayContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  let room = await (await host.request.get('/api/host/state')).json(); const participantContext = await browser.newContext(); const displayContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   try {
     const joined = await participantContext.request.post(isolatedApp.origin + '/api/participant/join', { data: { pin: '1234', nickname: 'A listener <literal>' }, headers: { Origin: isolatedApp.origin } }); expect(joined.ok()).toBe(true);
-    session = await (await host.request.get('/api/host/state')).json();
+    room = await (await host.request.get('/api/host/state')).json();
     await isolatedApp.connect(); const track = await catalogueTrack(participantContext.request, isolatedApp.origin);
-    const playing = await participantContext.request.post(isolatedApp.origin + '/api/participant/play', { data: { turnId: session.turnId, previousPlaybackId: null, trackId: track.id }, headers: { Origin: isolatedApp.origin } }); const own = await playing.json();
-    const tv = await displayContext.newPage(); await tv.goto(session.displayUrl); await expect(tv.getByRole('heading', { name: 'Track details hidden.' })).toBeVisible();
+    const playing = await participantContext.request.post(isolatedApp.origin + '/api/participant/play', { data: { turnId: room.turnId, previousPlaybackId: null, trackId: track.id }, headers: { Origin: isolatedApp.origin } }); const own = await playing.json();
+    const tv = await displayContext.newPage(); await tv.goto(room.displayUrl); await expect(tv.getByRole('heading', { name: 'Track details hidden.' })).toBeVisible();
     await tv.evaluate(() => { (window as any).headerRef = document.querySelector('header'); (window as any).recordRef = document.querySelector('.room-record'); (window as any).spinRef = document.querySelector('.room-record')!.getAnimations()[0]; });
     await openNavigation(tv); await expect(tv.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
     expect(await tv.getByRole('banner').innerHTML()).not.toContain(fixtureSong); expect(await tv.getByRole('banner').innerHTML()).not.toContain('#access=');
     await tv.getByRole('button', { name: 'Full screen', exact: true }).click(); await expect(tv.getByRole('button', { name: 'Exit full screen', exact: true })).toBeVisible();
     await tv.getByRole('button', { name: 'Exit full screen', exact: true }).click();
-    await participantContext.request.post(isolatedApp.origin + '/api/participant/reveal', { data: { turnId: session.turnId, playbackId: own.ownPlayback.id }, headers: { Origin: isolatedApp.origin } });
+    await participantContext.request.post(isolatedApp.origin + '/api/participant/reveal', { data: { turnId: room.turnId, playbackId: own.ownPlayback.id }, headers: { Origin: isolatedApp.origin } });
     await expect(tv.getByRole('heading', { name: fixtureSongOnDisplay, exact: true })).toBeVisible();
     expect(await tv.evaluate(() => (window as any).headerRef === document.querySelector('header') && (window as any).recordRef === document.querySelector('.room-record') && (window as any).spinRef === document.querySelector('.room-record')!.getAnimations()[0])).toBe(true);
     expect(await tv.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 2)).toBe(true);
-    session = await (await host.request.get('/api/host/state')).json(); await post('/api/host/remove', { id: session.current.id, revision: session.revision });
+    room = await (await host.request.get('/api/host/state')).json(); await post('/api/host/remove', { id: room.current.id, revision: room.revision });
     await expect(tv.getByRole('heading', { name: 'Nothing playing.' })).toBeVisible();
     expect(await tv.evaluate(() => (window as any).headerRef === document.querySelector('header'))).toBe(true);
   } finally { await participantContext.close(); await displayContext.close(); }
 });
 
 test('skip navigation preserves a stable join URL and menu access never triggers playback or settings mutations', async ({ page }) => {
-  const session = await (await page.request.get('/api/host/state')).json();
+  const room = await (await page.request.get('/api/host/state')).json();
   const writes: string[] = []; page.on('request', request => { if (request.method() === 'POST') writes.push(new URL(request.url()).pathname); });
-  await page.setViewportSize({ width: 320, height: 740 }); await page.goto(session.joinUrl);
+  await page.setViewportSize({ width: 320, height: 740 }); await page.goto(room.joinUrl);
   const skip = page.getByRole('link', { name: 'Skip to content', exact: true }); await skip.focus(); await skip.press('Enter');
-  expect(page.url()).toBe(session.joinUrl); await expect(page.locator('#main-content')).toBeFocused();
+  expect(page.url()).toBe(room.joinUrl); await expect(page.locator('#main-content')).toBeFocused();
   await openNavigation(page); await page.keyboard.press('Escape'); await expect(page.getByLabel('Display name')).toBeVisible();
   expect(writes).toEqual([]);
   await page.getByLabel('Display name').fill('Keyboard listener'); await page.getByLabel('4-digit PIN', { exact: true }).fill('1234'); await page.getByRole('button', { name: 'Join room' }).click();

@@ -4,7 +4,6 @@ import type { ListeningOrder } from './listening-order';
 import { el, link } from './dom';
 import { pageFrame } from './page-layout';
 import { pageHeading, panel } from './ui-components';
-import { loadRoomLogo } from './room-logo';
 import { requestJson } from './request';
 import { watchUserDirectory } from './user-directory';
 import { UserPictureEditor } from './user-picture';
@@ -32,7 +31,6 @@ export function mountUserSettings(root: HTMLElement, header: AppHeader, order: L
   main.append(pageHeading('User settings'), profile); content.append(main); root.replaceChildren(content);
   document.body.dataset.view = 'user-settings';
   header.update({}); order.setDisplay(false); order.setManagement(undefined); order.setDisplayInvitation();
-  void loadRoomLogo(signal);
 
   function render() {
     if (signal.aborted) return;

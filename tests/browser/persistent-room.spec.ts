@@ -56,6 +56,6 @@ test('a permanent public room supports host reordering and account deletion thro
     await host.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); window.scrollTo({ top: 0, behavior: 'instant' }); });
     expect(await host.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
     expect(await host.locator('header').evaluate(node => node.getBoundingClientRect().top)).toBe(0);
-    await host.screenshot({ path: 'test-results/host-automatic-session-320.png', fullPage: true });
+    await host.screenshot({ path: 'test-results/host-room-320.png', fullPage: true });
   } finally { for (const context of contexts) await context.close(); }
 });

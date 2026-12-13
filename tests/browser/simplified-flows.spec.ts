@@ -98,7 +98,7 @@ test('host invitations remain available with thirty people and consequential act
   await expect(page.locator('.host-invitations')).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Skip turn' })).toHaveCount(0);
   await page.request.post('/api/participant/join', { data: { pin: '1234', nickname: 'Current' }, headers: { Origin: isolatedApp.origin } });
-  for (let i = 1; i < 30; i++) await isolatedApp.engine.join(`Guest ${i}`);
+  for (let i = 1; i < 30; i++) await isolatedApp.join(`Guest ${i}`);
   await expect(page.locator('.rotation-seat')).toHaveCount(30);
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Copy join link' }).scrollIntoViewIfNeeded();

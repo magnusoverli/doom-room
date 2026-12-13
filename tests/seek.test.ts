@@ -1,3 +1,4 @@
+import { listeners, registerListener } from './fixtures/listeners.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -9,18 +10,19 @@ import { join } from 'node:path';
 import { Engine } from '../src/engine.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { createApp } from '../src/http.js';
-import { AppError, stateSchema, type State } from '../src/model.js';
-import type { Store } from '../src/store.js';
+import { AppError, roomSchema, type Room } from '../src/model.js';
+import { newRoom, type Store } from '../src/store.js';
 import { clockTime, seekPreview } from '../web/seek-bar.js';
 
 class MemoryStore implements Store {
-  state: State = { schema: 3, room: null };
-  async load() { return stateSchema.parse(structuredClone(this.state)); }
-  async save(state: State) { this.state = structuredClone(state); }
+  state: Room = newRoom();
+  async load() { return roomSchema.parse(structuredClone(this.state)); }
+  async save(state: Room) { this.state = structuredClone(state); }
 }
 async function room(seconds = 200) {
   const adapter = new FakePlayback(seconds); const engine = new Engine(new MemoryStore(), adapter, 'http://localhost:3000'); await engine.init();
-  const alex = await engine.join('Alex'); const sam = await engine.join('Sam');
+  const people = listeners(engine);
+  const alex = await people.join('Alex'); const sam = await people.join('Sam');
   const host = () => engine.view({ kind: 'host' });
   const own = () => engine.view({ kind: 'participant', credential: alex });
   await engine.play(alex, host().turnId!, null, 'demo:aurora');
@@ -84,9 +86,9 @@ test('the seek API is participant-only, validated and cannot be used across the 
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const base = `http://127.0.0.1:${port}`;
   const engine = new Engine(new MemoryStore(), adapter, base); await engine.init();
-  const { app, close } = createApp(engine, { port, listenHost: '127.0.0.1', guestUrl: base, dataDir }, 'web');
+  const { app, close, users } = createApp(engine, { port, listenHost: '127.0.0.1', guestUrl: base, dataDir }, 'web');
   closeApp = close; server.on('request', app);
-  const alex = await engine.join('Alex'); await engine.join('Sam');
+  const alex = await registerListener(engine, users, 'Alex'); await registerListener(engine, users, 'Sam');
   const turnId = engine.view({ kind: 'host' }).turnId!;
   await engine.play(alex, turnId, null, 'demo:aurora');
   const playbackId = engine.view({ kind: 'host' }).hostPlayback!.id;

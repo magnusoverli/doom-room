@@ -1,3 +1,5 @@
+import { listeners } from './fixtures/listeners.js';
+import { newRoom } from '../src/store.js';
 import { findTrack } from './fixtures/find-track.js';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +13,7 @@ import { IntegrationManager } from '../src/integrations.js';
 import type { IntegrationState, IntegrationStore } from '../src/integration-store.js';
 import { ManagedPlayback } from '../src/live-playback.js';
 import { PersistenceError, type Store } from '../src/store.js';
-import { AppError, type State } from '../src/model.js';
+import { AppError, type Room } from '../src/model.js';
 import { operation } from '../src/operation.js';
 import { supportsQueueTransfer } from '../src/music-assistant-policy.js';
 import { mountIntegrations } from '../src/integration-http.js';
@@ -23,7 +25,7 @@ async function fixture(t: TestContext) {
   const remote = await startMusicAssistantFixture(); const target = remote.enableTransfers();
   let integrationState: IntegrationState = { schema: 1, revision: 0, musicAssistant: null };
   const integrationStore: IntegrationStore = { async load() { return structuredClone(integrationState); }, async save(next) { integrationState = structuredClone(next); } };
-  let roomState: State = { schema: 3, room: null };
+  let roomState: Room = newRoom();
   const store: Store = { async load() { return structuredClone(roomState); }, async save(next) { roomState = structuredClone(next); } };
   const manager = new IntegrationManager(integrationStore); await manager.init();
   await manager.save(remote.origin, 'fixture-token', 0); await manager.selectDestination('sonos:room', manager.view().revision);
@@ -32,7 +34,8 @@ async function fixture(t: TestContext) {
   t.after(async () => {
     engine.beginShutdown(); adapter.beginShutdown(); await engine.drain(); adapter.close(); manager.close(); await manager.drain(); remote.close();
   });
-  const alex = await engine.join('Alex'); await engine.join('Sam');
+  const people = listeners(engine);
+  const alex = await people.join('Alex'); await people.join('Sam');
   const host = () => engine.view({ kind: 'host' });
   const participant = () => engine.view({ kind: 'participant', credential: alex });
   const track = await findTrack(engine, alex, 'fixture');

@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test } from './app-fixture';
 
 test('host desk combines playback and volume in one player with a responsive invitation sidebar', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('Host layout listener');
+  await isolatedApp.join('Host layout listener');
   await page.goto('/host');
   await expect(page.locator('.host-live')).toBeVisible();
   await expect(page.getByRole('main', { name: 'Host desk', exact: true })).toBeVisible();
@@ -31,7 +31,7 @@ test('host desk combines playback and volume in one player with a responsive inv
 });
 
 test('unavailable host volume stays compact without redundant feedback or a settings shortcut', async ({ page, isolatedApp }) => {
-  await isolatedApp.engine.join('Volume listener');
+  await isolatedApp.join('Volume listener');
   const writes: string[] = [];
   page.on('request', request => { if (request.method() === 'POST') writes.push(new URL(request.url()).pathname); });
   await page.route('**/api/host/events', route => route.abort());

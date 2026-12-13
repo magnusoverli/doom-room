@@ -60,7 +60,7 @@ Pressing Play replaces the selected speaker or group’s queue and may interrupt
 
 Use this app on a **trusted LAN**. Anyone who can reach its guest port can also open the host controls, change settings, and manage the listening order. Home Assistant authentication protects the Ingress interface, not the separate LAN port. Do not publish that port to the internet.
 
-The built-in online invitation feature publishes a separate, invitation-protected **guest-only** interface. It never publishes the LAN or Ingress listener. Replace invitations in Settings to revoke old links and online guest sessions.
+**Online invitations** publishes a separate **guest-only** interface. Anyone who reaches the public address can see the room and user directory and join. Guests can bookmark the link; it does not expire. Existing playlists require a remembered sign-in or PIN. Turn off online invitations in Settings to disconnect online guests. The public address does not expose host controls.
 
 Each user has one automatic private track list across devices. Select your name/avatar and enter your four-digit PIN on a new browser; remembered browsers continue automatically. The host can reset forgotten PINs in Settings. The app keeps unrevealed track details off the shared display, but cannot hide them in independently accessible Music Assistant or speaker apps. See [security and privacy](SECURITY.md).
 

@@ -1,3 +1,4 @@
+import { listeners } from './fixtures/listeners.js';
 import { findTrack, findCatalogueTrack } from './fixtures/find-track.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,8 +21,9 @@ async function fixture(pollMs = 15) {
   const engine = new Engine(new FileStore(dir), adapter, 'http://localhost:3000', manager); await engine.init();
   await adapter.refresh();
   const host = () => engine.view({ kind: 'host' });
-  const alex = await engine.join('Alex'); const sam = await engine.join('Sam');
-  return { remote, manager, adapter, engine, host, alex, sam, dir,
+  const people = listeners(engine);
+  const alex = await people.join('Alex'); const sam = await people.join('Sam');
+  return { remote, manager, adapter, engine, people, host, alex, sam, dir,
     participant: (credential: string) => engine.view({ kind: 'participant', credential }),
     display: () => engine.view({ kind: 'display' }),
     close() { adapter.close(); manager.close(); remote.close(); } };
@@ -718,7 +720,7 @@ test('restart revalidates the output before restoring readiness without taking o
   f.adapter.close(); const before = writes(f).length;
   const manager = new IntegrationManager(new IntegrationFileStore(f.dir)); await manager.init();
   const adapter = new ManagedPlayback(manager); t.after(() => adapter.close());
-  const engine = new Engine(new FileStore(f.dir), adapter, 'http://localhost:3000', manager); await engine.init();
+  const engine = new Engine(new FileStore(f.dir), adapter, 'http://localhost:3000', manager); await engine.init(); f.people.attach(engine);
   await adapter.refresh();
   assert.equal(manager.playbackAvailable, false); assert.equal(manager.output.state, 'checking');
   await manager.check(manager.view().revision);

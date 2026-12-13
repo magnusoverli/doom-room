@@ -10,14 +10,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Readable } from 'node:stream';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { OnlineAccess, firstReachMs, grantLifetime, invitationGraceMs } from '../src/online-access.js';
+import { OnlineAccess, firstReachMs, invitationGraceMs } from '../src/online-access.js';
 import { exactFunnel, funnelTarget, socketReady, tailscaleApproval, tailscaleHost, type TailStatus, type TunnelConnector } from '../src/tailscale.js';
 import { refuseLoopbackPeers } from '../src/http-guards.js';
 import { publicListener, publicRoute } from '../src/public-listener.js';
 import { createApp } from '../src/http.js';
 import { ingressListener } from '../src/ingress.js';
 import { Engine } from '../src/engine.js';
-import { FileStore } from '../src/store.js';
+import { newRoom, FileStore } from '../src/store.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { durability } from '../src/backup.js';
 import { UploadAssets } from '../src/uploads.js';
@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { IntegrationManager, IntegrationFileStore } from '../src/integrations.js';
 import { startMusicAssistantFixture } from './fixtures/music-assistant.js';
 import { onlineConnection } from '../web/online-panel.js';
-import type { State } from '../src/model.js';
+import type { Room } from '../src/model.js';
 
 const host = 'doom-room.tail123.ts.net';
 class Connector implements TunnelConnector {
@@ -56,7 +56,6 @@ async function fixture(t: TestContext, previouslyEnabled = false) {
   return { dir, online, connector, clock: (value: number) => { now += value; }, reachable: (value: boolean) => { reachable = value; }, probes: () => probes };
 }
 async function enable(online: OnlineAccess) { await online.change('enable', online.view().revision); await online.refresh(); assert.equal(online.view().status, 'ready'); }
-const invitation = (online: OnlineAccess) => new URLSearchParams(new URL(online.view().joinUrl!).hash.slice(1)).get('online')!;
 
 test('online setup requires account and Funnel approval, verified reachability, and reconnects without changing invitations', async t => {
   const f = await fixture(t);
@@ -72,7 +71,8 @@ test('online setup requires account and Funnel approval, verified reachability, 
   assert.match(f.online.view().message, /HTTPS certificate/); assert.equal(f.online.view().approvalUrl, undefined);
   f.clock(firstReachMs); await f.online.refresh(); assert.equal(f.online.view().status, 'offline'); assert.equal(f.online.view().joinUrl, undefined);
   f.reachable(true); await f.online.refresh(); const url = f.online.view().joinUrl;
-  assert.equal(f.online.view().status, 'ready'); assert.ok(url?.startsWith(`https://${host}/join#online=`));
+  assert.equal(f.online.view().status, 'ready'); assert.equal(url, `https://${host}/join`);
+  assert.equal(f.online.sharing()?.displayUrl, `https://${host}/display`);
   f.connector.state.Self!.Online = false; await f.online.refresh(); assert.equal(f.online.view().joinUrl, url); assert.equal(f.online.origin, undefined);
   f.clock(invitationGraceMs); await f.online.refresh(); assert.equal(f.online.view().joinUrl, undefined);
   f.connector.state.Self!.Online = true; await f.online.refresh(); assert.equal(f.online.view().joinUrl, url);
@@ -143,22 +143,16 @@ test('ready online access reports its Funnel round trip and rechecks UDP on a ne
   assert.match(onlineConnection({ roundTripMs: 140, udp: true }), /^Online round trip from this server: 140 ms\. Direct connections are available\.$/);
 });
 
-test('invitations survive restart; signed grants expire and rotate/disable revokes all previous online access', async t => {
+test('plain guest links survive time and restart; disabling online access removes them', async t => {
   const f = await fixture(t); await enable(f.online);
-  const code = invitation(f.online); const grant = f.online.redeem(code)!;
-  assert.ok(f.online.authorized(grant)); assert.equal(f.online.authorized(grant + 'x'), false); assert.equal(f.online.redeem('x'.repeat(43)), undefined);
+  const sharing = f.online.sharing();
+  f.clock(31 * 24 * 60 * 60_000); await f.online.refresh();
+  assert.deepEqual(f.online.sharing(), sharing);
   const restored = new OnlineAccess(f.dir, new Connector(), async () => true); await restored.init(); t.after(() => restored.close());
-  assert.equal(restored.origin, undefined); await restored.refresh(); assert.equal(invitation(restored), code); assert.ok(restored.authorized(grant));
-  f.clock(grantLifetime + 1); assert.equal(f.online.authorized(grant), false);
-  await assert.rejects(f.online.change('rotate', 0), /changed/);
-  const stops = f.connector.stops;
-  await f.online.change('rotate', f.online.view().revision);
-  assert.equal(f.connector.stops, stops, 'Replacing the invitation keeps the tunnel running.');
-  assert.equal(f.online.origin, undefined); assert.equal(f.online.authorized(grant), false);
-  await f.online.refresh();
-  assert.equal(f.online.redeem(code), undefined); assert.notEqual(invitation(f.online), code);
-  const next = f.online.redeem(invitation(f.online))!; assert.ok(f.online.authorized(next));
-  await f.online.change('disable', f.online.view().revision); assert.equal(f.online.origin, undefined); assert.equal(f.online.authorized(next), false); assert.equal(f.online.sharing(), undefined);
+  assert.equal(restored.origin, undefined); await restored.refresh(); assert.deepEqual(restored.sharing(), sharing);
+  await assert.rejects(restored.change('disable', 0), /changed/);
+  await restored.change('disable', restored.view().revision);
+  assert.equal(restored.origin, undefined); assert.equal(restored.sharing(), undefined);
 });
 
 test('corrupt settings fail closed and a late reachability result cannot re-enable disabled access', async t => {
@@ -208,10 +202,10 @@ test('online guests may read the room logo, but never change it', () => {
   for (const path of ['/api/host/logo', '/api/host/logo/remove', '/api/logo']) assert.equal(publicRoute('POST', path), false, path);
 });
 
-test('user settings opens through Tailscale while identity and host controls keep their access gates', async t => {
+test('online guests can see the user directory, but private state and host controls stay protected', async t => {
   const f = await fixture(t, true); await f.online.refresh();
   const local = await listen(t); const adapter = new FakePlayback();
-  let state: State = { schema: 3, room: null };
+  let state: Room = newRoom();
   const engine = new Engine({ async load() { return structuredClone(state); }, async save(next) { state = structuredClone(next); } }, adapter, local.url);
   await engine.init();
   const http = createApp(engine, { port: local.port, listenHost: '127.0.0.1', guestUrl: local.url, dataDir: f.dir }, 'web');
@@ -226,14 +220,11 @@ test('user settings opens through Tailscale while identity and host controls kee
   });
   const shell = await request('/user/settings'); assert.equal(shell.status, 200);
   assert.match(shell.body, /name="doom-room-public" content="1"/); assert.doesNotMatch(shell.body, /doom-room-online-session/);
-  assert.equal((await request('/api/participant/identity')).status, 401);
-  const access = `__Host-doom_room_online=${f.online.redeem(invitation(f.online))!}`;
-  const invited = await request('/user/settings', access); assert.equal(invited.status, 200);
-  assert.match(invited.body, /name="doom-room-online-session" content="1"/);
-  assert.equal((await request('/user/settings', access, 'HEAD')).status, 200);
-  const identity = await request('/api/participant/identity', access); assert.equal(identity.status, 200);
-  assert.equal(JSON.parse(identity.body).current, null, 'An invitation does not sign in as a user.');
-  for (const path of ['/host/settings', '/api/host/users', '/user/settings/extra', '/user/settings%2fextra']) assert.equal((await request(path, access)).status, 404);
+  assert.equal((await request('/api/participant/state')).status, 401);
+  assert.equal((await request('/user/settings', '', 'HEAD')).status, 200);
+  const identity = await request('/api/participant/identity'); assert.equal(identity.status, 200);
+  assert.equal(JSON.parse(identity.body).current, null);
+  for (const path of ['/host/settings', '/api/host/users', '/user/settings/extra', '/user/settings%2fextra']) assert.equal((await request(path)).status, 404);
   assert.equal(publicRoute('POST', '/user/settings'), false);
 });
 
@@ -257,7 +248,7 @@ test('public artwork routes accept encoded reference separators but reject other
   }
 });
 
-test('online artist, album and track artwork reaches MA with participant and invitation checks intact', async t => {
+test('online artist, album and track artwork is private to the signed-in participant', async t => {
   const f = await fixture(t); await enable(f.online);
   const ma = await startMusicAssistantFixture(); t.after(ma.close);
   const integrations = new IntegrationManager(new IntegrationFileStore(f.dir)); await integrations.init();
@@ -268,8 +259,7 @@ test('online artist, album and track artwork reaches MA with participant and inv
   local.server.on('request', http.app);
   const gateway = publicListener(http.app, f.online); const remote = await listen(t, gateway.listener);
   t.after(() => { gateway.close(); http.close(); adapter.close(); });
-  const access = `__Host-doom_room_online=${f.online.redeem(invitation(f.online))!}`;
-  const request = (path: string, cookies = access, data?: unknown, etag?: string) => new Promise<Response>((resolve, reject) => {
+  const request = (path: string, cookies = '', data?: unknown, etag?: string) => new Promise<Response>((resolve, reject) => {
     const req = httpRequest(remote.url + path, { method: data === undefined ? 'GET' : 'POST',
       headers: { Host: host, Cookie: cookies, ...(etag ? { 'If-None-Match': etag } : {}), ...(data === undefined ? {} : { Origin: `https://${host}`, 'Content-Type': 'application/json' }) } }, res => {
       const headers = new Headers(); for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
@@ -278,10 +268,9 @@ test('online artist, album and track artwork reaches MA with participant and inv
     });
     req.on('error', reject); req.end(data === undefined ? undefined : JSON.stringify(data));
   });
-  const joined = await request('/api/participant/join', access, { nickname: 'Artwork listener', pin: '1234' });
+  const joined = await request('/api/participant/join', '', { nickname: 'Artwork listener', pin: '1234' });
   assert.equal(joined.status, 200);
-  const participant = joined.headers.get('set-cookie')!.split(';')[0]!;
-  const cookies = `${access}; ${participant}`;
+  const cookies = joined.headers.get('set-cookie')!.split(';')[0]!;
   let value = 'Fixture'; let lastArtwork = ''; let etag = '';
   for (const kind of ['artists', 'albums', 'tracks']) {
     const response = await request('/api/participant/browse', cookies, { kind, value });
@@ -297,19 +286,16 @@ test('online artist, album and track artwork reaches MA with participant and inv
   }
   const cached = await request(lastArtwork, cookies, undefined, etag);
   assert.equal(cached.status, 304); assert.equal((await cached.arrayBuffer()).byteLength, 0);
-  assert.equal((await request(lastArtwork, participant, undefined, etag)).status, 401, 'An invitation is still required, even with a cached image.');
-  assert.equal((await request(lastArtwork, access)).status, 401, 'A participant session is still required.');
-  const other = await engine.join('Other listener');
-  assert.equal((await request(lastArtwork, `${access}; doom_room_participant=${other}`)).status, 409);
+  assert.equal((await request(lastArtwork, '', undefined, etag)).status, 401, 'Private images require sign-in even with an ETag.');
+  const other = await request('/api/participant/join', '', { nickname: 'Other listener', pin: '0123' });
+  assert.equal((await request(lastArtwork, other.headers.get('set-cookie')!.split(';')[0]!)).status, 409);
   const prepared = '/api/display/prepared-artwork/11111111-1111-4111-8111-111111111111';
-  assert.equal((await request(prepared)).status, 403, 'Invited displays reach the current-playback preparation guard.');
-  assert.equal((await request(prepared, participant)).status, 401, 'Encrypted prefetch still requires an online invitation.');
-  await f.online.change('rotate', f.online.view().revision); await f.online.refresh();
-  assert.equal((await request(prepared)).status, 401);
-  assert.equal((await request(lastArtwork, cookies, undefined, etag)).status, 401, 'Revoked invitations cannot revalidate artwork.');
+  assert.equal((await request(prepared)).status, 403, 'Displays reach the current-playback preparation guard.');
+  await f.online.change('disable', f.online.view().revision);
+  assert.equal((await request(lastArtwork, cookies, undefined, etag)).status, 503);
 });
 
-test('public listener gates profiles, supports PIN join/private library, rejects host and media routes, and revokes live streams', async t => {
+test('the public address supports direct joining and returning, protects playlists and disconnects guests when disabled', async t => {
   const f = await fixture(t); await enable(f.online);
   const local = await listen(t); const adapter = new FakePlayback(); const engine = new Engine(new FileStore(f.dir), adapter, local.url); await engine.init();
   engine.setOnlineSharing(() => f.online.sharing());
@@ -329,26 +315,23 @@ test('public listener gates profiles, supports PIN join/private library, rejects
     req.on('error', reject); req.end(data === undefined ? undefined : Buffer.isBuffer(data) ? data : JSON.stringify(data));
   });
   const shell = await request('/join'); assert.equal(shell.status, 200); assert.match(await shell.text(), /name="doom-room-public" content="1"/);
-  assert.equal((await request('/api/participant/identity')).status, 401);
-  assert.equal((await request('/api/display/state')).status, 401);
-  assert.equal((await request('/api/online/redeem', { invitation: invitation(f.online) }, '', { Origin: 'https://evil.test' })).status, 403);
-  const redeemed = await request('/api/online/redeem', { invitation: invitation(f.online) }); assert.equal(redeemed.status, 200);
-  const set = redeemed.headers.get('set-cookie')!; assert.match(set, /^__Host-doom_room_online=/); assert.match(set, /Secure/); assert.match(set, /HttpOnly/); assert.match(set, /SameSite=Strict/);
-  const access = set.split(';')[0]!;
-  // The shell tells a returning guest their invitation cookie is valid: no session round trip.
-  assert.doesNotMatch(await (await request('/join')).text(), /doom-room-online-session/);
-  assert.match(await (await request('/participant', undefined, access)).text(), /<meta name="doom-room-online-session" content="1">/);
-  assert.doesNotMatch(await (await request('/participant', undefined, '__Host-doom_room_online=1.forged.cookie')).text(), /doom-room-online-session/);
+  assert.equal((await request('/')).headers.get('location'), '/join');
+  assert.equal((await request('/api/display/state')).status, 200);
+  assert.equal((await request('/api/participant/identity', undefined, '__Host-doom_room_online=expired')).status, 200);
+  assert.equal((await request('/api/online/session')).status, 404);
+  assert.equal((await request('/api/online/redeem', {})).status, 404);
+  assert.equal((await request('/api/participant/join', { nickname: 'Cross-site', pin: '1234' }, '', { Origin: 'https://evil.test' })).status, 403);
   for (const path of ['/host', '/host/settings', '/api/host/state', '/api/host/events', '/api/host/online', '/api/health', '/api/media/check/not-a-key/track.wav', '/api/host%2fstate']) {
-    assert.equal((await request(path, undefined, access, { 'X-Ingress-Path': '/fake', 'X-Remote-User-Id': 'owner', 'X-Forwarded-Host': 'localhost', 'X-Forwarded-Proto': 'https' })).status, 404, path);
+    assert.equal((await request(path, undefined, '', { 'X-Ingress-Path': '/fake', 'X-Remote-User-Id': 'owner', 'X-Forwarded-Host': 'localhost', 'X-Forwarded-Proto': 'https' })).status, 404, path);
   }
-  assert.equal((await request('/api/host/online', { action: 'disable', revision: 1 }, access)).status, 404);
+  assert.equal((await request('/api/host/online', { action: 'disable', revision: 1 })).status, 404);
   assert.equal((await fetch(local.url + '/api/host/online', { headers: { 'X-Ingress-Path': '/fake', 'X-Remote-User-Id': 'owner' } })).status, 403);
   const ingressHeaders = { 'X-Ingress-Path': '/api/hassio_ingress/test', 'X-Forwarded-Host': 'ha.test', 'X-Forwarded-Proto': 'https', 'X-Remote-User-Id': 'owner' };
   assert.equal((await fetch(ingress.url + '/api/host/online', { headers: ingressHeaders })).status, 200);
-  const joined = await request('/api/participant/join', { nickname: 'Remote friend', pin: '1234' }, access); assert.equal(joined.status, 200);
-  assert.match(joined.headers.get('set-cookie')!, /Secure/); const participant = joined.headers.get('set-cookie')!.split(';')[0]!;
-  const cookies = `${access}; ${participant}`;
+  const joined = await request('/api/participant/join', { nickname: 'Remote friend', pin: '1234' }); assert.equal(joined.status, 200);
+  assert.match(joined.headers.get('set-cookie')!, /Secure/); const cookies = joined.headers.get('set-cookie')!.split(';')[0]!;
+  const userId = (await joined.json()).user.id;
+  assert.equal((await request('/api/participant/join', { userId, pin: '0000' })).status, 401);
   const library = await request('/api/participant/preparations/init', {}, cookies); assert.equal(library.status, 200); assert.match(library.headers.get('set-cookie')!, /Secure/);
   const listCookie = library.headers.get('set-cookie')!.split(';')[0]!;
   assert.equal((await request('/api/participant/preparations/state', undefined, `${cookies}; ${listCookie}`)).status, 200);
@@ -358,20 +341,23 @@ test('public listener gates profiles, supports PIN join/private library, rejects
   });
   assert.equal(uploaded.status, 200); const preview = await uploaded.json();
   assert.equal((await request(preview.artwork, undefined, privateCookies)).status, 200);
-  assert.equal((await request(preview.artwork, undefined, access)).status, 401);
+  assert.equal((await request(preview.artwork)).status, 401);
   const list = await library.json();
   const added = await request('/api/participant/preparations/add-upload', { operation: { id: randomUUID(), revision: list.revision, issuedAt: Date.now() }, uploadId,
     text: { title: 'Private remote upload', artist: 'Friend', album: '' } }, privateCookies);
   assert.equal(added.status, 200);
   const saved = await added.json(); assert.equal(saved.view.upcoming[0].title, 'Private remote upload');
   assert.equal((await request(saved.view.upcoming[0].artwork, undefined, privateCookies)).status, 200);
-  assert.equal((await request('/api/participant/state', undefined, participant)).status, 401);
-  const stream = await request('/api/display/events', undefined, access); assert.equal(stream.status, 200); const reader = stream.body!.getReader(); await reader.read();
-  await f.online.change('rotate', 1); await f.online.refresh();
-  await assert.rejects(async () => { while (!(await reader.read()).done) {} });
-  assert.equal((await request('/api/participant/state', undefined, cookies)).status, 401);
+  f.clock(8 * 24 * 60 * 60_000); await f.online.refresh();
+  assert.equal((await request('/api/participant/state', undefined, cookies)).status, 200);
+  const returning = await request('/api/participant/join', { userId, pin: '1234' });
+  assert.equal(returning.status, 200);
+  const restored = await request('/api/participant/preparations/init', {}, returning.headers.get('set-cookie')!.split(';')[0]!);
+  assert.equal((await restored.json()).upcoming[0].title, 'Private remote upload');
   const localView = await fetch(local.url + '/api/host/state').then(r => r.json()); assert.equal(localView.joinUrl, f.online.view().joinUrl);
-  await f.online.change('disable', 2);
+  const stream = await request('/api/display/events'); assert.equal(stream.status, 200); const reader = stream.body!.getReader(); await reader.read();
+  await f.online.change('disable', 1);
+  await assert.rejects(async () => { while (!(await reader.read()).done) {} });
   assert.equal((await request('/join')).status, 503);
   assert.equal((await fetch(local.url + '/api/host/state')).status, 200);
 });
@@ -467,31 +453,25 @@ test('a listener that refuses this machine’s own connections cannot be reached
   await assert.rejects(fetch(closed.url.replace('127.0.0.1', 'localhost')));
 });
 
-test('people without an invitation cannot use up the limits that invited guests depend on', { timeout: 30_000 }, async t => {
+test('public writes are limited both per client and across clients without requiring an invitation', { timeout: 30_000 }, async t => {
   const f = await fixture(t, true); await f.online.refresh(); assert.equal(f.online.view().status, 'ready');
   let handled = 0;
   const gateway = publicListener((_req, res) => { handled++; res.end('{}'); }, f.online); const remote = await listen(t, gateway.listener);
   const agent = new Agent({ keepAlive: true, maxSockets: 16 }); t.after(() => { agent.destroy(); gateway.close(); });
-  const send = (path: string, body: unknown, cookie = '') => new Promise<{ status: number; cookie: string }>((resolve, reject) => {
+  const send = (path: string, body: unknown, cookie = '') => new Promise<number>((resolve, reject) => {
     const req = httpRequest(remote.url + path, { method: 'POST', agent, headers: { Host: host, Origin: `https://${host}`, 'Content-Type': 'application/json', Cookie: cookie } },
-      res => { res.resume(); res.once('end', () => resolve({ status: res.statusCode!, cookie: String(res.headers['set-cookie']?.[0]).split(';')[0]! })); });
+      res => { res.resume(); res.once('end', () => resolve(res.statusCode!)); });
     req.on('error', reject); req.end(JSON.stringify(body));
   });
   const flood = async (count: number, path: string, body: unknown, cookie = '') => {
     const seen: Record<number, number> = {};
     for (let sent = 0; sent < count; sent += 16) {
-      for (const { status } of await Promise.all(Array.from({ length: Math.min(16, count - sent) }, () => send(path, body, cookie)))) seen[status] = (seen[status] ?? 0) + 1;
+      for (const status of await Promise.all(Array.from({ length: Math.min(16, count - sent) }, () => send(path, body, cookie)))) seen[status] = (seen[status] ?? 0) + 1;
     }
     return seen;
   };
-  // More than a minute's whole budget of actions and of invitation attempts, from someone who only knows the address.
-  assert.deepEqual(await flood(700, '/api/participant/control', { action: 'pause' }), { 401: 700 });
-  assert.deepEqual(await flood(100, '/api/online/redeem', { invitation: 'x'.repeat(43) }), { 403: 60, 429: 40 });
-  assert.equal(handled, 0);
-  const redeemed = await send('/api/online/redeem', { invitation: invitation(f.online) });
-  assert.equal(redeemed.status, 200, 'A real invitation is still accepted.');
-  assert.equal((await send('/api/participant/control', { action: 'pause' }, redeemed.cookie)).status, 200, 'An invited guest can still act.');
-  assert.equal(handled, 1);
-  // Invited guests stay limited, each within their own allowance.
-  assert.deepEqual(await flood(260, '/api/participant/control', { action: 'pause' }, redeemed.cookie), { 200: 239, 429: 21 });
+  assert.deepEqual(await flood(250, '/api/participant/control', {}), { 200: 240, 429: 10 });
+  assert.deepEqual(await flood(250, '/api/participant/control', {}, 'doom_room_participant=first'), { 200: 240, 429: 10 });
+  assert.deepEqual(await flood(130, '/api/participant/control', {}, 'doom_room_participant=second'), { 200: 120, 429: 10 });
+  assert.equal(handled, 600);
 });
