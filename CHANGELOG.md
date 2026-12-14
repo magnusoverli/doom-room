@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.1.22] — 2026-12-14
+
+- Fix repeated songs on albums such as Roxette’s *Tourism* when recording checks take longer than three seconds. The first track list stays usable while checks finish. If checks cannot finish, a notice explains why songs may appear more than once.
+
 ## [2.1.21] — 2026-12-14
 
 - Show album tracks as soon as one music service responds. You can play or add a song while Doom Room checks the other services for matching recordings and additional tracks.

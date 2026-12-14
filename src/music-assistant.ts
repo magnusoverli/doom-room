@@ -102,7 +102,8 @@ const maxListingVariants = 2 * maxListingItems;
 const artistSearchLimit = 30;
 /** Read-only listings shared briefly by everyone; new library additions appear within this time. */
 const listingLifetime = 5 * 60_000;
-const detailBudgetMs = 3000;
+const blockingDetailBudgetMs = 3_000;
+const progressiveDetailBudgetMs = 15_000;
 const queueItemSchema = z.object({ queue_item_id: z.string(), media_item: z.union([searchTrackSchema,
   z.object({ media_type: z.enum(['radio', 'podcast_episode', 'audiobook', 'audio_source', 'sound_effect']) }).transform(() => null)]).nullable().optional(),
   streamdetails: z.object({ provider: z.string(), item_id: z.string(), audio_format: reportedStreamInfoSchema,
@@ -582,19 +583,24 @@ export class MusicAssistantClient implements MusicAssistantReader {
         if (result.length) ready?.(result);
         return result;
       });
-      if (albumId.startsWith('group:')) await this.enrichAlbumTracks(page.items);
+      if (albumId.startsWith('group:')) {
+        // With a usable first listing, slow checks needn't force a premature
+        // replacement containing unverified copies of the remaining tracks.
+        const complete = await this.enrichAlbumTracks(page.items, ready ? progressiveDetailBudgetMs : blockingDetailBudgetMs);
+        if (!complete) (page.notices ??= []).push('Some recordings could not be checked. Songs may appear more than once. Reopen the album to try again.');
+      }
       return { ...page, items: await this.grouped('track', page.items, t => this.track(t)) }; // First source order, including discs; unmatched tracks follow.
     });
   }
   /** Some services omit ISRCs on album listings but include them on the individual track.
    * Keep the original album order, mappings and availability. Only borrow verified IDs. */
-  private async enrichAlbumTracks(items: ListedTrack[]) {
+  private async enrichAlbumTracks(items: ListedTrack[], budgetMs: number) {
     const candidates = albumTrackCandidates(items);
     const pending = candidates.keys();
     const details = new Map<ListedTrack, IdentityMedia>();
     // Leave time to group and return the listing even near the request deadline.
-    const deadline = performance.now() + Math.min(detailBudgetMs, remaining(Infinity) - 250);
-    let reads = 0;
+    const deadline = performance.now() + Math.min(budgetMs, remaining(Infinity) - 250);
+    let reads = 0; let complete = true;
     await Promise.all([0, 1].map(async () => {
       for (const item of pending) {
         remaining(Infinity);
@@ -605,12 +611,15 @@ export class MusicAssistantClient implements MusicAssistantReader {
         if (cached) detail = JSON.parse(cached);
         else {
           const ms = deadline - performance.now();
-          if (ms <= 0 || reads >= 32) continue;
+          if (ms <= 0 || reads >= 32) { complete = false; continue; }
           reads++;
           try {
-            detail = await budget(ms, () => this.sharedRead(key, detailBudgetMs, () =>
+            // A short blocking caller may start a read that a progressive
+            // caller joins. Each wait expires independently; the last one
+            // to leave cancels the shared read.
+            detail = await budget(ms, () => this.sharedRead(key, progressiveDetailBudgetMs, () =>
               this.detailReads.run(() => this.recordingDetail(item, uri, key), 'recording-detail'))) as IdentityMedia;
-          } catch { continue; } // Optional reads must never hide an otherwise usable album.
+          } catch { complete = false; continue; }
         }
         if (sameMetadataPresentation('track', item, detail)) details.set(item, detail);
       }
@@ -624,6 +633,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
       const extra = recordingIds(detail).filter(([type]) => !known.has(type));
       if (item.external_ids.length + extra.length <= 100) item.external_ids.push(...extra);
     }
+    return complete;
   }
   private async recordingDetail(item: ListedTrack, uri: string, key: string) {
     const full = searchTrackSchema.parse(await this.read('/api', 'music/item_by_uri', { uri, allow_update_metadata: false }));

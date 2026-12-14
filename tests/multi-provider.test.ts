@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { MusicAssistantClient } from '../src/music-assistant.js';
 import { IntegrationManager, IntegrationFileStore } from '../src/integrations.js';
 import { AppError } from '../src/model.js';
-import { operation, playbackResolution } from '../src/operation.js';
+import { operation, playbackResolution, remaining } from '../src/operation.js';
 import { browseCatalogueItems, groupCatalogueItems, presentCatalogueItems, sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from '../src/catalogue-grouping.js';
 import { metadataOnly } from './fixtures/music-assistant.js';
 
@@ -592,6 +592,66 @@ test('track previews do not wait for ISRC checks, expose duplicates or repeat wo
   assert.deepEqual(f.reads, ['spotify://track/1']);
 });
 
+function detailClock(t: TestContext) {
+  // Advance both the elapsed-time budget and outstanding read timers.
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return (ms: number) => { now += ms; t.mock.timers.tick(ms); };
+}
+
+test('a 17-song preview stays usable while the last seven recording checks run past three seconds', { timeout: 5_000 }, async t => {
+  const numbers = Array.from({ length: 17 }, (_, index) => index + 1);
+  let pause!: () => void; let resume!: () => void;
+  const paused = new Promise<void>(resolve => { pause = resolve; });
+  const held = new Promise<void>(resolve => { resume = resolve; }); t.after(resume);
+  const f = await pairedAlbum(t, provider => numbers.map(n => albumSong(provider, n)), async uri => {
+    const n = Number(uri.split('/').at(-1));
+    if (n === 12) pause();
+    if (n > 10) await held;
+    return albumSong('spotify', n, true);
+  });
+  const advance = detailClock(t);
+  const lists: string[][] = [];
+  const loading = operation('browse', () => f.browse(items => lists.push(items.map(item => item.title))), 16_000);
+  await paused;
+  const titles = numbers.map(n => `Song ${n}`);
+  assert.deepEqual(lists, [titles]);
+  advance(3_500);
+  resume();
+  const page = await loading;
+  assert.deepEqual(page.items.map(item => item.title), titles);
+  assert.ok(page.items.every(item => item.sources?.length === 2));
+  assert.equal(page.notices, undefined);
+  assert.equal(lists.length, 1);
+  assert.equal(f.reads.length, 17); assert.equal(f.peak, 2);
+  assert.deepEqual(await f.browse(() => assert.fail('Expected a cached final list')), page);
+  assert.equal(f.reads.length, 17);
+});
+
+test('a blocking browse can time out without cancelling the shared check behind a preview', { timeout: 5_000 }, async t => {
+  let start!: () => void; let show!: () => void; let release!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const shown = new Promise<void>(resolve => { show = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; }); t.after(release);
+  const f = await pairedAlbum(t, provider => [albumSong(provider, 1)], async () => {
+    start(); await held; remaining(Infinity);
+    return albumSong('spotify', 1, true);
+  });
+  const advance = detailClock(t);
+  const blocking = operation('browse', f.browse, 16_000);
+  await started;
+  const progressive = operation('browse', () => f.browse(show), 16_000);
+  await shown;
+  advance(3_500);
+  const early = await blocking;
+  assert.equal(early.items.length, 2); assert.match(early.notices![0]!, /could not be checked/);
+  release();
+  const complete = await progressive;
+  assert.equal(complete.items.length, 1); assert.equal(complete.items[0]!.sources!.length, 2);
+  assert.deepEqual(f.reads, ['spotify://track/1']);
+});
+
 test('album browsing fills only missing recording IDs, shares reads and keeps both exact sources for saving', async t => {
   const songs = Array.from({ length: 11 }, (_, i) => i + 1);
   const f = await pairedAlbum(t, provider => songs.map(n => albumSong(provider, n)), uri => albumSong('spotify', Number(uri.split('/').at(-1)), true));
@@ -629,13 +689,14 @@ test('album checks skip known matches, incompatible tracks and exclusives; faile
   assert.equal(page.items.at(-1)!.title, 'Song 10');
 });
 
-test('slow optional recording reads leave time to return the original album', async t => {
+test('slow optional recording reads behind a preview still respect the overall request budget', async t => {
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; }); t.after(() => finish());
   const f = await pairedAlbum(t, provider => [albumSong(provider, 1)], () => pending);
-  const page = await operation('browse', f.browse, 500);
+  const page = await operation('browse', () => f.browse(() => {}), 500);
   assert.equal(f.reads.length, 1);
   assert.deepEqual(page.items.map(item => item.provider), ['spotify', 'tidal']);
+  assert.match(page.notices![0]!, /could not be checked/);
 });
 
 test('metadata display grouping preserves known conflicts/editions and does not arbitrarily pair ambiguous provider results', () => {

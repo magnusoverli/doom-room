@@ -89,7 +89,7 @@ An unconfirmed transfer retains both source and target identities for direct que
 
 1. **Canonical library responses:** resolution accepts explicit provider mappings while retaining recording/version checks, including older saved choices.
 2. **Stream identity:** playback reads retain `streamdetails.provider` and `item_id`, checked against sources resolved before Play. A playing catalogue item requires stream identity; parked pauses can release it. This verifies MA's reported source, not physical audio.
-3. **Search deadlines:** search gets 12 seconds, beyond MA's eight-second provider cutoff; catalogue HTTP operations have 16 seconds and browsers wait 18 seconds. Optional matching shares a three-second budget, eight reads and at most two simultaneous requests.
+3. **Search deadlines:** search gets 12 seconds, beyond MA's eight-second provider cutoff; catalogue HTTP operations have 16 seconds and browsers wait 18 seconds. Album recording checks get up to 15 seconds for progressive responses and three seconds for blocking responses, reserving at least 250 ms of the request budget for the final list. Each visit allows up to 32 lookups, two at a time. A shared lookup continues while another caller still needs it.
 4. **Dynamic queues:** explicit takeover stops and clears the queue before changing locked policies, with queue read-back before Play.
 5. **Position corrections:** `queue_time_updated` prompts authoritative refresh; periodic polling still covers progress and missed events.
 6. **Monitoring cost:** background volume reads are limited to once per 15 seconds, with player events and explicit operations refreshing sooner. Ownership and readiness reads remain authoritative.
