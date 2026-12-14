@@ -246,13 +246,19 @@ test('uploaded entries preserve privacy, metadata, automatic list persistence an
 });
 
 test('uploaded playback verifies a typed exact source before queue writes, supports ranged reads and reveal, and revokes on stop', async t => {
-  const f = await fixture(t); await f.connect(); const added = await f.add(); const played = await f.play(added);
+  const f = await fixture(t); await f.connect(); const added = await f.add();
+  await f.json('/api/host/lossless-settings', { enabled: false, revision: 0 });
+  const start = f.remote.calls.length;
+  const played = await f.play(added);
   const playback = played.view.ownPlayback!;
+  await f.json('/api/host/lossless-settings', { enabled: true, revision: 1 });
+  assert.equal(f.remote.queue.state, 'playing');
   assert.equal(playback.track.title, 'My exact recording'); assert.equal(played.preparation.played[0]!.id, added.entryId);
   assert.equal(playback.track.artworkIdentity, added.view.upcoming[0]!.artwork);
   assert.notEqual(playback.track.artwork, playback.track.artworkIdentity);
   const read = f.remote.calls.find(call => call.command === 'music/item_by_uri' && String(call.args.uri).startsWith('builtin://track/'))!;
   const mediaURL = String(read.args.uri).slice('builtin://track/'.length);
+  assert.deepEqual(f.remote.calls.slice(start).filter(call => call.command.startsWith('music/')), [read], 'Only the leased file is resolved');
   assert.equal(f.remote.calls.filter(call => call.command === 'player_queues/play_media').length, 1);
   assert.deepEqual(f.remote.calls.find(call => call.command === 'player_queues/play_media')!.args.media, [read.args.uri]);
   for (const view of [played.view, await f.json('/api/host/state'), await f.json('/api/display/state', undefined, f.displayCookie), await f.json('/api/participant/state', undefined, f.second.membership)]) {

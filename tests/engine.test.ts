@@ -457,6 +457,25 @@ test('private browsing survives turn changes but cannot cross connection or memb
   await assert.rejects(removed, status(401));
 });
 
+test('membership is checked before both the first album listing and its replacement', async t => {
+  const page = { tracks: [], playbackAvailable: true };
+  let send!: () => void; let finish!: () => void;
+  const catalogue: CatalogueProvider = { configured: true, playbackAvailable: true,
+    browse: (_kind, _value, _context, preview) => new Promise((resolve, reject) => {
+      send = () => { try { preview!(page); } catch (error) { reject(error); } };
+      finish = () => resolve(page);
+    }) };
+  const f = await fixture(catalogue); t.after(() => f.adapter.close());
+  let shown = 0;
+  const early = f.engine.browse(f.sam, 'tracks', 'album', () => shown++);
+  await f.engine.remove(f.participant(f.sam).me!.id, f.host().revision);
+  send(); finish(); await assert.rejects(early, status(401)); assert.equal(shown, 0);
+  const later = f.engine.browse(f.alex, 'tracks', 'album', () => shown++);
+  send(); assert.equal(shown, 1);
+  await f.engine.remove(f.participant(f.alex).me!.id, f.host().revision);
+  finish(); await assert.rejects(later, status(401));
+});
+
 test('catalogue failures are reported, and nothing can be found or played without Music Assistant', async t => {
   const f = await fixture({ configured: true, async browse() { throw new AppError(502, 'Music Assistant browsing unavailable.'); } }); t.after(() => f.adapter.close());
   await assert.rejects(f.engine.browse(f.alex, 'artists', 'Northern'), status(502));

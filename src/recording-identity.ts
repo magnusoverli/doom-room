@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from './catalogue-grouping.js';
+import { sourceQualitySchema } from './source-quality.js';
 
 const external = z.array(z.tuple([z.string().max(100), z.string().max(500)])).max(100).optional();
 const artist = z.object({ name: z.string().max(500), external_ids: external });
@@ -16,6 +17,7 @@ export const recordingEvidenceSchema = z.object({
 export const recordingReferenceSchema = z.object({
   provider: z.string().min(1).max(200), itemId: z.string().min(1).max(2048),
   uri: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/), version: z.string().max(500),
+  quality: sourceQualitySchema.optional(), available: z.boolean().optional(),
 }).strict();
 export const recordingDescriptorSchema = recordingReferenceSchema.extend({
   identity: recordingEvidenceSchema.optional(), equivalents: z.array(recordingReferenceSchema).max(8).optional(),

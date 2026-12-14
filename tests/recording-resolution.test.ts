@@ -7,6 +7,61 @@ const track = (provider: string) => ({ provider, item_id: `${provider}-track`, u
   name: 'Selected song', version: '', artists: [{ name: 'Selected artist' }], album: { name: 'Selected release' }, duration: 180,
   media_type: 'track', external_ids: [['isrc', 'USABC2612345']], provider_mappings: [mapping(provider)] });
 
+test('quality ranks only available, exact sources and keeps explicit choices and verified fallback', async t => {
+  const song = (provider: string, audio_format: unknown, available = true) =>
+    ({ ...track(provider), provider_mappings: [{ ...mapping(provider), available, audio_format }] });
+  const songs = [
+    song('a', { content_type: 'unknown', bit_depth: 64 }), song('b', { content_type: 'mp3', bit_rate: 128 }),
+    song('c', { content_type: 'flac', bit_depth: 16, sample_rate: 44100 }),
+    song('d', { content_type: 'flac', bit_depth: 24, sample_rate: 48000 }),
+    song('e', { content_type: 'flac', codec_type: 'aac', bit_rate: 320, bit_depth: 32 }),
+    song('f', { content_type: 'flac', codec_type: '?', bit_depth: 24, sample_rate: 96000 }),
+    song('g', { content_type: 'flac', bit_depth: 32, sample_rate: 192000 }, false),
+    { ...song('h', { content_type: 'flac', bit_depth: 32 }), version: 'Live' },
+  ];
+  const reads: string[] = []; let changed = false;
+  const client = new MusicAssistantClient('http://localhost:8095', 'SECRET', 8000, { async read(_path, command, args = {}) {
+    if (command === 'music/search') return { tracks: songs };
+    const item = songs.find(item => item.uri === (args as { uri: string }).uri)!;
+    reads.push(item.provider);
+    if (changed && item.provider === 'e') return { ...item, is_playable: false };
+    if (changed && item.provider === 'b') return { ...item, external_ids: [['isrc', 'USABC2612346']] };
+    return item;
+  } }); t.after(() => client.close());
+  const results = await client.search('selected'); assert.equal(results.length, 2);
+  const group = results[0]!;
+  assert.equal(client.listedRecording(group).recording.provider, 'f');
+  const saved = client.listedRecording(group, false);
+  assert.equal(saved.recording.provider, 'e');
+  assert.deepEqual(reads, []);
+  assert.equal((await client.resolveRecording(saved.recording)).provider, 'f');
+  assert.equal((await client.resolveTrack(group.id, false)).provider, 'e');
+  assert.equal((await client.resolveTrack(group.sources!.find(x => x.provider === 'c')!.id, false)).provider, 'c');
+  assert.deepEqual(reads, ['f', 'e', 'c']);
+  changed = true;
+  assert.equal((await client.resolveRecording(saved.recording, false)).provider, 'f');
+  assert.deepEqual(reads.slice(3), ['e', 'b', 'f'], 'Skip the unavailable source and the different recording before falling back to lossless.');
+});
+
+test('old saved choices use current canonical formats without a second lookup, retaining order when unknown', async t => {
+  const library = { ...track('spotify'), provider: 'library', item_id: '42', uri: 'library://track/42',
+    provider_mappings: [mapping('spotify'), mapping('tidal')] };
+  let reads = 0; let formats = false;
+  const client = new MusicAssistantClient('http://localhost:8095', 'SECRET', 8000, { async read(_path, command) {
+    if (command === 'music/search') return { tracks: [library] };
+    reads++;
+    return { ...library, provider_mappings: library.provider_mappings.map(m => ({ ...m, audio_format: formats
+      ? { content_type: m.provider_domain === 'spotify' ? 'ogg' : 'flac' } : { content_type: 123, bit_depth: 'invalid' } })) };
+  } }); t.after(() => client.close());
+  const saved = client.listedRecording((await client.search('selected'))[0]!).recording;
+  assert.equal(saved.quality, undefined);
+  assert.equal((await client.resolveRecording(saved)).provider, 'spotify--account');
+  formats = true;
+  assert.equal((await client.resolveRecording(saved)).provider, 'tidal--account');
+  assert.equal((await client.resolveRecording(saved, false)).provider, 'spotify--account');
+  assert.equal(reads, 3);
+});
+
 test('canonical MA library responses save and resolve while preserving recording identity across fresh clients', async () => {
   const library = { ...track('spotify'), provider: 'library', item_id: '42', uri: 'library://track/42', provider_mappings: [mapping('spotify'), mapping('tidal')] };
   let changed = false;

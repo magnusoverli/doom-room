@@ -83,7 +83,7 @@ If the receiver is disconnected or outside the selected playback group, the need
 Open **Your music** after joining:
 
 1. Search for an artist in **Find music**, tap the artist to see their albums, then an album to see its songs. Search finds artists only; songs are always chosen from an album.
-2. If several services provide a result, select the intended source/version. The app does not silently substitute a different recording.
+2. Choose the version you want. If several services offer the same recording, Doom Room chooses a source using the room’s audio quality preference.
 3. Use **Add to list** to save a choice for later. Preparation remains available while another participant is playing.
 4. Use **Upload a song** for an audio file on the device. Review its details and add it to the private list.
 5. Use **Import** beside **Your playlist** to add a list shared from SuShe Online, one song per album. See [importing a list](private-lists.md#import-a-list-from-sushe-online).
@@ -97,6 +97,8 @@ Tap **›** to open an artist or album. Use **‹** or Back to return to your pr
 **Done** or Back from the artist results closes search and returns to the playlist showing the songs you added. The next search opens empty.
 
 Artist search shows up to 30 matches. Longer album and track lists show the first 50 rows immediately and reveal more as you scroll. **Show more** also opens the next batch. The count and **Add album** apply to the full list.
+
+When several music services have the same album, you can play or add individual songs as soon as the first track list appears. Doom Room checks the other services in the background. **Add album** becomes available when those checks finish. If a service could not be reached, a notice tells you the list may be incomplete.
 
 When an artist has several release types, **Release type** shows standard albums first if available. Regular remasters stay in **Albums**. Deluxe editions, expanded editions and box sets appear under **Special editions**. Switch to singles, EPs, live albums, compilations, soundtracks or **All releases**. Releases without a known type appear under **Unclassified** in mixed lists. Back from a release restores the filter and your place in the list.
 
@@ -121,6 +123,12 @@ The display smooths progress locally between playback updates. Before reveal, it
 Reveal follows the current participant's user identity across signed-in devices. Everyone can prepare their own playlist while waiting; only the current participant can play or reveal their track. The host has separate transport controls and no reveal button. A reveal request shows **Revealing…** until confirmed; **Details revealed** means the server has already accepted the reveal, including automatic reveal.
 
 When a song finishes naturally, **When a song ends** determines whether to pass the turn or continue the current participant's playlist. Music Assistant can take a few seconds to confirm the end. Pausing, stopping, a playback error, or a lost connection does not count as completion.
+
+### Audio quality
+
+**Settings → Playback → Prefer lossless audio** is on by default for the whole room. When several services offer the same recording, Doom Room prefers the highest reported lossless quality. For slower connections, switch it off to prefer a compressed version. If only lossless audio is available, the song can still play. Music Assistant controls the actual stream, so this setting cannot enforce a bandwidth limit.
+
+Changes apply when Doom Room next selects a source, including for saved songs with verified alternatives. Music already playing or queued on the speaker keeps its source. Uploaded songs always use the original file.
 
 ### Automatic play
 

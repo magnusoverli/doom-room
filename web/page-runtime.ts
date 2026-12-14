@@ -61,7 +61,7 @@ let searchDone = false;
 let searching = false;
 let catalogueBusy = false;
 let catalogueError = '';
-type CatalogueAction = () => Promise<boolean | void> | boolean | void;
+type CatalogueAction = (showPreview: () => void) => Promise<boolean | void>;
 let catalogueRetry: CatalogueAction | undefined;
 let catalogueRetryReplace = false;
 let catalogueSequence = 0;
@@ -73,6 +73,8 @@ let chosenAlbum: CatalogueAlbum | undefined;
 let artistNotices: string[] = [];
 let albumNotices: string[] = [];
 let trackNotices: string[] = [];
+let partialTracks = false;
+const interruptedAlbum = 'Showing one music service. Reopen this album to check the others.';
 /** Phones: search fills the screen while open (body[data-music-search], music-collection.css). It is part of
  * browse history, so Back steps out of an album or artist and then closes it. Desktop never opens it. */
 let searchOpen = false;
@@ -84,7 +86,7 @@ let releaseBatch: (() => void) | undefined;
 function stopBatches() { releaseBatch?.(); releaseBatch = undefined; }
 signal.addEventListener('abort', stopBatches, { once: true });
 const browseSnapshot = () => ({ results, searchText, searchDone, artists, releases, releaseIndex, chosenArtist, chosenAlbum,
-  artistNotices, albumNotices, trackNotices, visibleRows, scroll: scrollY, searchOpen, sheetDepth });
+  artistNotices, albumNotices, trackNotices, partialTracks, visibleRows, scroll: scrollY, searchOpen, sheetDepth });
 function setSearchOpen(open: boolean) {
   searchOpen = open; if (!open) sheetDepth = 0;
   if (page === 'participant') document.body.dataset.musicSearch = open ? 'open' : 'closed';
@@ -95,7 +97,9 @@ function restoreBrowse(snapshot?: ReturnType<typeof browseSnapshot>, query = sna
   results = snapshot?.results ?? []; searchText = query; searchDone = snapshot?.searchDone ?? false;
   artists = snapshot?.artists ?? []; releases = snapshot?.releases ?? releaseFilters([]); releaseIndex = snapshot?.releaseIndex ?? 0;
   chosenArtist = snapshot?.chosenArtist; chosenAlbum = snapshot?.chosenAlbum;
-  artistNotices = snapshot?.artistNotices ?? []; albumNotices = snapshot?.albumNotices ?? []; trackNotices = snapshot?.trackNotices ?? [];
+  artistNotices = snapshot?.artistNotices ?? []; albumNotices = snapshot?.albumNotices ?? [];
+  partialTracks = snapshot?.partialTracks ?? false;
+  trackNotices = partialTracks ? [interruptedAlbum] : snapshot?.trackNotices ?? [];
 }
 function resetBrowse(snapshot?: ReturnType<typeof browseSnapshot>) {
   catalogue.cancel(); resetCatalogueTask();
@@ -386,30 +390,35 @@ async function runCatalogue(action: CatalogueAction, replace = false) {
   // browse() adopts the pointer-down request before cancelling older work.
   const sequence = ++catalogueSequence;
   const focusId = document.activeElement instanceof HTMLElement ? document.activeElement.id : '';
-  let newList = false;
+  let opened = false;
   catalogueBusy = true; catalogueError = ''; catalogueRetry = undefined; render();
-  try { newList = await action() === true; }
+  // Navigate once, on the first usable list. Upgrading the rows later must
+  // preserve scroll, focus, expanded batches and the single Back step.
+  const present = (newList: boolean) => {
+    if (sequence !== catalogueSequence) return;
+    if (opened) { render(); browseHistory?.remember(); return; }
+    if (newList) visibleRows = batchSize;
+    catalogueBusy = false; searching = false; render();
+    if (focusId && document.activeElement === document.body) {
+      restoringFocus = true;
+      document.getElementById(focusId)?.focus({ preventScroll: true });
+      restoringFocus = false;
+    }
+    if (!newList) return;
+    opened = true;
+    if (searchOpen) window.scrollTo({ top: 0, behavior: 'instant' }); else showCatalogueStart();
+    if (replace) browseHistory?.remember();
+    else { if (searchOpen) sheetDepth++; browseHistory?.push(); }
+  };
+  let newList = false;
+  try { newList = await action(() => present(true)) === true; }
   catch (cause) {
     if (sequence !== catalogueSequence) return;
     catalogueError = cause instanceof Error ? cause.message : 'Music could not be loaded. Try again.';
-    catalogueRetry = action; catalogueRetryReplace = replace;
+    catalogueRetry = action; catalogueRetryReplace = replace || opened;
   } finally {
-    if (sequence === catalogueSequence) {
-      if (newList) visibleRows = batchSize;
-      catalogueBusy = false; searching = false; render();
-      if (focusId && document.activeElement === document.body) {
-        restoringFocus = true;
-        document.getElementById(focusId)?.focus({ preventScroll: true });
-        restoringFocus = false;
-      }
-      // Ordinary renders keep the viewport; a successful search/browse starts a new list.
-      if (newList) {
-        if (searchOpen) window.scrollTo({ top: 0, behavior: 'instant' }); else showCatalogueStart();
-        // The phone sheet keeps one entry per search, so Back leaves search instead of replaying earlier queries.
-        if (searchOpen && replace) browseHistory?.remember();
-        else { if (searchOpen) sheetDepth++; browseHistory?.push(); }
-      }
-    }
+    if (sequence === catalogueSequence && opened && partialTracks) trackNotices = [interruptedAlbum];
+    present(newList);
   }
 }
 function participantLayoutKey(current: View) {
@@ -674,7 +683,8 @@ function participant() {
   const resultSummary = level === 'album' && releaseHeading !== 'Albums' ? counted(albums.length, 'release')
     : counted(level === 'artist' ? artists.length : level === 'album' ? albums.length : results.length, level);
   const notices = level === 'artist' ? artistNotices : level === 'album' ? albumNotices : trackNotices;
-  const announcement = searching ? 'Searching…' : catalogueBusy ? 'Loading music…' : searchDone ? `${resultSummary} found.` : '';
+  const announcement = searching ? 'Searching…' : catalogueBusy ? 'Loading music…' : searchDone
+    ? `${resultSummary} found.${partialTracks ? ` ${trackNotices.join(' ')}` : ''}` : '';
   if (searchAnnouncement.textContent !== announcement) searchAnnouncement.textContent = announcement;
   if (catalogueError) {
     const notice = v.el('error', 'div', undefined, 'list-notice'); const message = v.el('error-text', 'p', catalogueError); attr(message, 'role', 'alert');
@@ -687,7 +697,7 @@ function participant() {
   }
   if (!searchDone && !searching && !catalogueError && connected) foundNodes.push(v.el('instructions', 'p', 'Search for an artist, then choose an album and a song.', 'muted small'));
   if (searching || catalogueBusy) { const status = v.el('status', 'p', searching ? 'Searching…' : 'Loading music…', 'muted'); attr(status, 'role', 'status'); foundNodes.push(status); }
-  if (!catalogueBusy) for (const [index, notice] of notices.entries()) foundNodes.push(v.el(`notice-${index}`, 'p', notice, 'muted small'));
+  if (!catalogueBusy && !partialTracks) for (const [index, notice] of notices.entries()) foundNodes.push(v.el(`notice-${index}`, 'p', notice, 'muted small'));
   if (chosenArtist) {
     const crumbs = v.el('crumbs', 'div', undefined, 'browse-crumbs');
     const back = v.get('back', () => {
@@ -705,7 +715,7 @@ function participant() {
       v.el('browse-heading-title', 'h3', chosenAlbum ? chosenAlbum.name : chosenArtist.name),
       v.el('browse-heading-sub', 'p', chosenAlbum ? [chosenArtist.name, chosenAlbum.year].filter(Boolean).join(' · ') : releaseHeading, 'muted'));
     children(crumbs, back, v.el('browse-title', 'h3', chosenAlbum ? `${chosenArtist.name} · ${chosenAlbum.name}` : `${chosenArtist.name} — ${releaseHeading}`), heading,
-      chosenAlbum && !catalogueBusy && results.length > 0 ? music.albumButton(chosenAlbum, results, realtime && view.connected) : undefined);
+      chosenAlbum && !catalogueBusy && results.length > 0 ? music.albumButton(chosenAlbum, results, realtime && view.connected && !partialTracks) : undefined);
     foundNodes.push(crumbs);
     if (level === 'album' && !catalogueBusy && releases.length > 1) {
       const filter = v.el('release-filter', 'select', undefined, 'release-filter');
@@ -726,8 +736,9 @@ function participant() {
   const row = (kind: 'artist' | 'album' | 'track', item: CatalogueArtist | CatalogueAlbum | CatalogueTrack, position?: number) => {
     // Repeated references remain separate presentation rows; the opaque playback/browse
     // reference is never rewritten to manufacture a unique source identity.
-    const identity = `${kind}:${item.id}`; const occurrence = occurrences.get(identity) ?? 0; occurrences.set(identity, occurrence + 1);
-    const key = JSON.stringify([kind, item.id, occurrence]); rowIds.add(key);
+    const rowId = 'previewId' in item ? item.previewId ?? item.id : item.id;
+    const identity = `${kind}:${rowId}`; const occurrence = occurrences.get(identity) ?? 0; occurrences.set(identity, occurrence + 1);
+    const key = JSON.stringify([kind, rowId, occurrence]); rowIds.add(key);
     let renderer = catalogueRows.get(key); if (!renderer) { renderer = new CatalogueRow(); catalogueRows.set(key, renderer); }
     return renderer.update(kind, item, { music, online: realtime && view!.connected, position,
       canPlay: Boolean(view!.myTurn), playbackAvailable: Boolean(view!.catalogue?.playbackAvailable), starting: player.starting,
@@ -737,9 +748,13 @@ function participant() {
         // Loading removes the current rows and can clamp scrollY to zero.
         // Capture the position while the selected artist or album is still visible.
         browseHistory?.remember();
-        void runCatalogue(async () => {
-          const response = await catalogue.browse(kind === 'artist' ? 'albums' : 'tracks', selected.id);
+        void runCatalogue(async showPreview => {
+          const response = await catalogue.browse(kind === 'artist' ? 'albums' : 'tracks', selected.id, page => {
+            chosenAlbum = selected as CatalogueAlbum; results = page.tracks!;
+            partialTracks = true; trackNotices = ['Checking other music services…']; showPreview();
+          });
           if (!response) return;
+          partialTracks = false;
           if (kind === 'artist') {
             chosenArtist = selected; chosenAlbum = undefined; releases = releaseFilters(response.albums ?? []); releaseIndex = 0;
             albumNotices = response.notices ?? []; results = [];
@@ -777,6 +792,8 @@ function participant() {
   }
   if (searchDone && !catalogueBusy && !shown.length) foundNodes.push(v.el('empty-browse', 'p', level === 'artist' ? 'No artists found. Try another search.'
     : level === 'album' ? 'No albums returned for this artist.' : 'No tracks returned for this album.', 'muted'));
+  // Removing a temporary notice above the list would move Play and Add under a finger.
+  if (partialTracks && !catalogueBusy) foundNodes.push(v.el('partial-album', 'p', trackNotices.join(' '), 'muted small'));
   for (const id of catalogueRows.keys()) if (!rowIds.has(id)) catalogueRows.delete(id);
   children(found, ...foundNodes);
   // The open phone sheet shows its instructions before the first search.

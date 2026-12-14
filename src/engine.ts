@@ -11,6 +11,7 @@ import { artworkPath, artworkReference } from './catalogue-references.js';
 const defaultAutoReveal = { enabled: true, revision: 0 };
 const defaultAutoplay: AutoplaySettings = { mode: 'off', revision: 0 };
 const defaultSecretPlayback = { enabled: true, revision: 0 };
+const defaultLossless = { enabled: true, revision: 0 };
 // Catalogue references belong to a room seat, independent of browser, speaker and turn.
 const catalogueScope = (room: Room, participantId: string) => `${room.id}:${participantId}`;
 export type EngineChange = 'room' | 'playback' | 'output' | 'identity';
@@ -68,6 +69,7 @@ export class Engine extends EventEmitter {
 
   constructor(private store: Store, readonly adapter: PlaybackAdapter, private guestUrl: string, private catalogue?: CatalogueProvider) {
     super();
+    catalogue?.attachLosslessPreference?.(() => this.losslessSettings().enabled);
     this.setMaxListeners(0); // Multiple phones/displays subscribe; HTTP caps the actual stream count.
     adapter.onComplete = id => {
       // The adapter releases ownership before the turn commit. Do not flash
@@ -139,6 +141,15 @@ export class Engine extends EventEmitter {
     do { await Promise.allSettled([...this.autoplayRuns]); await this.audioQueue.drain(); await this.queue.drain(); } while (this.autoplayRuns.size);
   }
   setGuestOrigin(origin: string) { this.guestUrl = origin; this.emit('change'); }
+  losslessSettings(): PlaybackSettings { return { ...(this.room().preferLossless ?? defaultLossless) }; }
+  async setPreferLossless(enabled: boolean, revision: number): Promise<PlaybackSettings> {
+    await this.transaction(async room => {
+      const current = room.preferLossless ?? defaultLossless;
+      if (current.revision !== revision) throw new AppError(409, 'Playback settings changed. Refresh them before trying again.');
+      room.preferLossless = { enabled, revision: current.revision + 1 };
+    });
+    return this.losslessSettings();
+  }
   playbackSettings(): PlaybackSettings { return { ...(this.room().autoReveal ?? defaultAutoReveal) }; }
   async setAutoReveal(enabled: boolean, revision: number): Promise<PlaybackSettings> {
     await this.transaction(async room => {
@@ -538,15 +549,17 @@ export class Engine extends EventEmitter {
     if (seat.person) await this.remove(seat.person.id, seat.revision);
   }
   /** The only way to find music: artists matching a search, an artist's albums, then an album's tracks. */
-  async browse(credential: string, kind: 'artists' | 'albums' | 'tracks', value: string): Promise<CatalogueBrowse> {
+  async browse(credential: string, kind: 'artists' | 'albums' | 'tracks', value: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
     if (!this.storageHealthy) throw new AppError(503, 'Room storage is unavailable.');
     const context = this.catalogueContext(credential);
     const catalogue = this.catalogueState;
     if (!this.catalogue?.configured || !this.catalogue.browse) throw new AppError(422, 'Finding music requires a Music Assistant connection. Ask the host to connect it in Settings.');
-    const result = await this.catalogue.browse(kind, value, context);
-    if (this.catalogueContext(credential) !== context) throw new AppError(401, 'Room membership changed. Join again.');
-    if (catalogue.configured !== this.catalogueState.configured || catalogue.revision !== this.catalogueState.revision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
-    return { ...result, playbackAvailable: this.catalogueState.playbackAvailable };
+    const authorized = (result: CatalogueBrowse) => {
+      if (this.catalogueContext(credential) !== context) throw new AppError(401, 'Room membership changed. Join again.');
+      if (catalogue.configured !== this.catalogueState.configured || catalogue.revision !== this.catalogueState.revision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
+      return { ...result, playbackAvailable: this.catalogueState.playbackAvailable };
+    };
+    return authorized(await this.catalogue.browse(kind, value, context, preview && (page => preview(authorized(page)))));
   }
   async play(credential: string, turnId: string, previousPlaybackId: string | null, trackId: string): Promise<void> {
     await operation('play', () => this.playSelection({ kind: 'participant', credential }, turnId, previousPlaybackId, context => this.adapter.resolve(trackId, context)));

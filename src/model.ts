@@ -14,6 +14,8 @@ export type Track = z.infer<typeof trackSchema>;
 export type CatalogueMatchKind = 'identity' | 'metadata';
 export type CatalogueTrack = {
   id: string; title: string; artist: string; album: string; version: string;
+  /** The exact source shown before a verified group replaced it in this response. */
+  previewId?: string;
   provider: string; duration: number | null; available: boolean; artwork?: string; artistArtwork?: string;
   sources?: CatalogueTrack[];
   matchKind?: CatalogueMatchKind;
@@ -32,8 +34,9 @@ export interface CatalogueProvider {
   readonly output?: OutputState;
   readonly catalogueRevision?: string | number;
   readonly configurationRevision?: string | number;
+  attachLosslessPreference?(read: () => boolean): void;
   /** Music is found by artist, then album, then track; songs are never searched for directly. */
-  browse?(kind: 'artists' | 'albums' | 'tracks', value: string, turnId: string): Promise<CatalogueBrowse>;
+  browse?(kind: 'artists' | 'albums' | 'tracks', value: string, turnId: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse>;
 }
 
 export const autoplayModeSchema = z.enum(['off', 'next-participant', 'same-participant']);
@@ -50,15 +53,17 @@ const participantSchema = z.object({
   id: z.string().uuid(), nickname: z.string(), credentialHash: z.string(), userId: z.string().uuid().optional(),
   turnsPaused: z.boolean().optional(),
 }).strict();
+const playbackToggle = z.object({ enabled: z.boolean(), revision: z.number().int().nonnegative() }).strict();
 const roomShape = z.object({
   id: z.string().uuid(),
   revision: z.number().int().nonnegative(), turnId: z.string().uuid(),
   participants: z.array(participantSchema).max(100),
   active: z.array(z.string().uuid()).max(100),
   currentId: z.string().uuid().nullable(),
-  autoReveal: z.object({ enabled: z.boolean(), revision: z.number().int().nonnegative() }).strict().optional(),
+  autoReveal: playbackToggle.optional(),
+  preferLossless: playbackToggle.optional(),
   autoplay: persistedAutoplaySchema.optional(),
-  secretPlayback: z.object({ enabled: z.boolean(), revision: z.number().int().nonnegative() }).strict().optional(),
+  secretPlayback: playbackToggle.optional(),
   playback: z.object({
     id: z.string().uuid(), turnId: z.string().uuid(), track: trackSchema,
     status: z.enum(['playing', 'paused', 'stopped']), revealed: z.boolean(),

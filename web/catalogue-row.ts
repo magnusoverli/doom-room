@@ -69,9 +69,9 @@ export class CatalogueRow {
       children(row, info);
     } else {
       const controls = v.el('controls', 'div', undefined, 'row-actions');
-      const add = v.get(`add-${track.id}`, () => options.music.addButton(track));
+      const add = v.get('add', () => options.music.addButton(track));
       attr(add, 'data-source-selectable', 'true');
-      options.music.updateAddButton(add);
+      options.music.updateAddButton(add, track);
       row.classList.toggle('is-prepared', add.getAttribute('aria-disabled') === 'true');
       const play = v.el('play', 'button', undefined, 'catalogue-action'); prop(play, 'type', 'button');
       const caption = !track.available ? 'Unavailable' : !options.playbackAvailable ? 'Choose a speaker' : 'Play';

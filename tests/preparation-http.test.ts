@@ -15,6 +15,7 @@ import { IntegrationManager, IntegrationFileStore } from '../src/integrations.js
 import { PreparationFileStore, PreparationManager } from '../src/preparations.js';
 import type { PreparationView, PreparationResult } from '../src/preparations.js';
 import type { CatalogueBrowse, CatalogueTrack, View, UserDirectory } from '../src/model.js';
+import { requestJson } from '../web/request.js';
 import type { SharedSong } from '../src/shared-list.js';
 import { ListImports } from '../src/list-import-jobs.js';
 import { createApp } from '../src/http.js';
@@ -79,6 +80,67 @@ async function fixture(t: TestContext) {
   return { remote, dir, origin, first, second, request, json, add, openStream, get running() { return running; },
     async restart() { running.http.close(); running.adapter.close(); server.removeListener('request', running.http.app); running = await boot(); } };
 }
+
+test('a compressed album streams a usable first source before the other answers, then upgrades the same row', { timeout: 10_000 }, async t => {
+  const f = await fixture(t);
+  const path = '/api/participant/browse';
+  const browse = (kind: string, value: string) => f.json<CatalogueBrowse>(path, { kind, value }, f.first.membership);
+  const artist = (await browse('artists', 'multi-provider')).artists![0]!;
+  const album = (await browse('albums', artist.id)).albums!.find(a => a.sources?.length === 2)!;
+  const gate = f.remote.holdAlbumTracks('spotify'); t.after(gate.release);
+  const original = fetch;
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => original(url, { ...init,
+    headers: { ...init.headers, Cookie: f.first.membership, Origin: f.origin, 'Accept-Encoding': 'gzip' } }));
+  let show!: (page: CatalogueBrowse) => void;
+  const first = new Promise<CatalogueBrowse>(resolve => { show = resolve; });
+  const final = requestJson<CatalogueBrowse>(f.origin + path, { kind: 'tracks', value: album.id }, 5000, t.signal, show);
+  // A buffered response or a second request must not pass this gate.
+  const preview = await Promise.race([first, final.then(() => assert.fail('No preview'))]);
+  await gate.entered;
+  assert.equal(preview.tracks!.length, 1);
+  const track = preview.tracks![0]!;
+  assert.equal(track.provider, 'tidal'); assert.equal(track.available, true);
+  assert.ok(!JSON.stringify(preview).includes('private-track'));
+  const context = (cookie: string) => f.running.engine.catalogueContext(cookie.split('=')[1]!);
+  await assert.rejects(f.running.integrations.captureSaved(track.id, context(f.second.membership)), /another participant/);
+  assert.equal((await f.running.integrations.captureSaved(track.id, context(f.first.membership))).source, 'music-assistant');
+  gate.release();
+  const tracks = (await final).tracks!;
+  assert.equal(tracks.length, 1); assert.equal(tracks[0]!.previewId, track.id);
+  assert.notEqual(tracks[0]!.id, track.id);
+  assert.deepEqual(tracks[0]!.sources!.map(s => s.provider), ['spotify', 'tidal']);
+  assert.equal(f.remote.calls.filter(call => call.command === 'music/albums/album_tracks').length, 2);
+});
+
+test('the room quality preference survives restart and reorders a saved song without another search', async t => {
+  const f = await fixture(t); f.remote.enableBothSources();
+  const settings = '/api/host/lossless-settings';
+  assert.deepEqual(await f.json(settings), { enabled: true, revision: 0 });
+  const browse = (kind: string, value: string) => f.json<CatalogueBrowse>('/api/participant/browse', { kind, value }, f.first.membership);
+  const artist = (await browse('artists', 'multi-provider')).artists![0]!;
+  const album = (await browse('albums', artist.id)).albums!.find(a => a.sources?.length === 2)!;
+  const track = (await browse('tracks', album.id)).tracks![0]!;
+  assert.equal(track.sources!.length, 2);
+  const added = await f.json<PreparationResult>(prefix + '/add', { operation: operation(f.first.preparation.revision), trackId: track.id }, f.first.credentials);
+  assert.equal(added.view.upcoming[0]!.provider, 'tidal');
+  assert.doesNotMatch(JSON.stringify([track, added.view]), /bitDepth|audio_format|bitRate|private-multi/);
+  const turn = await f.json('/api/participant/state', undefined, f.first.membership);
+  const live = await f.json('/api/participant/play', { turnId: turn.turnId, previousPlaybackId: null, trackId: track.id }, f.first.membership);
+  const plays = () => f.remote.calls.filter(call => call.command === 'player_queues/play_media').map(call => call.args.media);
+  assert.deepEqual(plays(), [['tidal://track/private-multi-track']]);
+  assert.deepEqual(await f.json(settings, { enabled: false, revision: 0 }), { enabled: false, revision: 1 });
+  assert.equal((await f.request(settings, { enabled: true, revision: 0 })).status, 409);
+  assert.equal((await f.request(settings, { enabled: 'false', revision: 1 })).status, 400);
+  assert.equal(f.remote.queue.state, 'playing');
+  await f.json('/api/participant/control', { turnId: turn.turnId, playbackId: live.ownPlayback!.id, action: 'stop' }, f.first.membership);
+  await f.restart(); await f.running.integrations.check(f.running.integrations.view().revision);
+  assert.deepEqual(await f.json(settings), { enabled: false, revision: 1 });
+  const current = await f.json('/api/participant/state', undefined, f.first.membership);
+  const start = f.remote.calls.length;
+  await f.json(prefix + '/play', { turnId: current.turnId, previousPlaybackId: null, entryId: added.entryId, revision: added.view.revision }, f.first.credentials);
+  assert.deepEqual(plays(), [['tidal://track/private-multi-track'], ['spotify://track/private-multi-track']]);
+  assert.deepEqual(f.remote.calls.slice(start).filter(call => call.command.startsWith('music/')).map(call => call.command), ['music/item_by_uri']);
+});
 
 test('saved catalogue entries/artwork survive expired references, fresh readers, and restart without exposing recording internals', async t => {
   const f = await fixture(t); const added = await f.add(); const binding = f.running.integrations.sourceBindingId;

@@ -7,6 +7,11 @@ import { panel, sectionHeading } from './ui-components';
  * `inactiveHelp` explains why the toggle is greyed out while another setting makes it meaningless. */
 type ToggleSetting = { path: string; className: string; id: string; title: string; label: string; help: string; fallback: boolean; inactiveHelp?: string };
 
+export const losslessSetting: ToggleSetting = {
+  path: '/api/host/lossless-settings', className: 'settings-lossless', id: 'prefer-lossless', fallback: true,
+  title: 'Audio quality', label: 'Prefer lossless audio',
+  help: 'When several services offer the same recording, prefer the highest reported quality. On slower connections, switch this off to prefer lower-bandwidth versions. Lossless tracks can still play if needed. Uploaded files are unaffected.',
+};
 export const secretPlaybackSetting: ToggleSetting = {
   path: '/api/host/secret-playback-settings', className: 'settings-secret-playback', id: 'secret-playback', fallback: true,
   title: 'Secret playback', label: 'Hide track details until revealed',

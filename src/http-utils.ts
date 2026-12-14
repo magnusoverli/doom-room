@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { gzip } from 'node:zlib';
+import { constants, createGzip, gzip } from 'node:zlib';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
 import { ingressContext, requestBase } from './ingress.js';
@@ -24,6 +24,20 @@ export function jsonBody<T extends z.ZodType>(schema: T, handle: (input: z.outpu
 /** Only read-only catalogue work follows disconnection; audio writes finish independently. */
 export const catalogueRead = <T>(req: Pick<Request, 'signal'>, action: string, work: () => Promise<T>): Promise<T> =>
   operation(action, work, 16_000, req.signal);
+
+/** Two JSON lines on one request: the first usable listing, then the complete
+ * replacement. Flush the first even through compression and reverse proxies. */
+export function startCatalogueStream(req: Request, res: Response) {
+  res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' }).vary('Accept-Encoding');
+  if (!req.acceptsEncodings('gzip')) return res;
+  const stream = createGzip({ flush: constants.Z_SYNC_FLUSH });
+  res.set('Content-Encoding', 'gzip');
+  res.flushHeaders();
+  res.once('close', () => stream.destroy());
+  stream.once('error', () => res.destroy());
+  stream.pipe(res);
+  return stream;
+}
 
 // Change when resizing or encoding changes, so browsers fetch the new pixels.
 const artworkFormat = 'jpeg-1';

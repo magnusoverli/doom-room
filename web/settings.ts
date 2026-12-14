@@ -8,7 +8,7 @@ import { pageFrame } from './page-layout';
 import { panel as createPanel, fieldControl, pageHeading, sectionHeading, actionGroup, notice as uiNotice } from './ui-components';
 import { ViewNodes, children, attr, prop, text, scheduledRender } from './view-nodes';
 import { SpeakerFreshness } from './speaker-freshness';
-import { PlaybackSettingsPanel, autoRevealSetting, secretPlaybackSetting } from './playback-settings';
+import { PlaybackSettingsPanel, autoRevealSetting, secretPlaybackSetting, losslessSetting } from './playback-settings';
 import { AutoplaySettingsPanel } from './autoplay-settings';
 import { UserSettingsPanel } from './user-pin';
 import { SettingsSections, type SettingsSection } from './settings-sections';
@@ -28,9 +28,10 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
   const onlineInvitations = new OnlinePanel(signal);
   const secretPlayback = new PlaybackSettingsPanel(signal, secretPlaybackSetting);
   const playbackSettings = new PlaybackSettingsPanel(signal, autoRevealSetting);
+  const lossless = new PlaybackSettingsPanel(signal, losslessSetting);
   const autoplaySettings = new AutoplaySettingsPanel(signal);
   secretPlayback.onValue = enabled => playbackSettings.setActive(enabled);
-  void secretPlayback.load(); void playbackSettings.load(); void autoplaySettings.load();
+  void secretPlayback.load(); void playbackSettings.load(); void autoplaySettings.load(); void lossless.load();
   const userPins = new UserSettingsPanel(signal); void userPins.load();
   const appearance = new AppearancePanel(signal);
   const background = new BackgroundSettingsPanel(signal);
@@ -382,7 +383,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       children(playback, playback.firstElementChild!, v.el('recovery-note', 'p', explanation, 'warning'), details);
       playbackNodes.push(playback);
     }
-    playbackNodes.push(destination, visualizer.element, secretPlayback.element, playbackSettings.element, autoplaySettings.element); accessNodes.push(onlineInvitations.element, addresses.render());
+    playbackNodes.push(destination, lossless.element, visualizer.element, secretPlayback.element, playbackSettings.element, autoplaySettings.element); accessNodes.push(onlineInvitations.element, addresses.render());
     sections.update('music-assistant', ...(feedbackSection === 'music-assistant' ? feedback : []), connection);
     sections.update('playback', ...(feedbackSection === 'playback' ? feedback : []), ...playbackNodes);
     sections.update('access', ...(feedbackSection === 'access' ? feedback : []), ...accessNodes);

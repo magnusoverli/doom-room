@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CatalogueController } from '../web/catalogue-controller.js';
 import type { requestJson } from '../web/request.js';
-import type { View } from '../src/model.js';
+import type { CatalogueBrowse, View } from '../src/model.js';
 
 function fixture() {
   let view: View = { connected: true, roomId: 'room', turnId: 'turn', revision: 1,
     current: null, next: null, me: { id: 'member', nickname: 'Listener' }, catalogue: { configured: true, revision: 'catalogue-a', playbackAvailable: true } };
-  const calls: { resolve(value: unknown): void; reject(error: Error): void; signal?: AbortSignal }[] = [];
-  const request: typeof requestJson = <T>(_path: string, _data?: unknown, _timeout?: number, signal?: AbortSignal) => new Promise<T>((resolve, reject) => calls.push({ resolve: value => resolve(value as T), reject, signal }));
+  const calls: { resolve(value: unknown): void; preview(value: CatalogueBrowse): void; reject(error: Error): void; signal?: AbortSignal }[] = [];
+  const request: typeof requestJson = <T>(_path: string, _data?: unknown, _timeout?: number, signal?: AbortSignal, preview?: (page: T) => void) =>
+    new Promise<T>((resolve, reject) => calls.push({ resolve: value => resolve(value as T), preview: page => preview?.(page as T), reject, signal }));
   const controller = new CatalogueController(() => view, request);
   return { controller, calls, get view() { return view; }, set view(value: View) { view = value; } };
 }
@@ -68,6 +69,30 @@ test('a browse started on pointer down is reused by its click, and dropped when 
   const fresh = f.controller.browse('albums', 'artist');
   assert.equal(f.calls[4]!.signal?.aborted, true); assert.equal(f.calls.length, 6, 'An early request from another catalogue is not reused.');
   f.calls[5]!.resolve(albums); assert.deepEqual(await fresh, albums);
+});
+
+test('only the selected album shows a preview, even when tracks arrive before the click or after cancellation', async () => {
+  const f = fixture(); const shown: CatalogueBrowse[] = [];
+  const page: CatalogueBrowse = { tracks: [], playbackAvailable: true };
+  f.controller.prepare('tracks', 'album');
+  f.calls[0]!.preview(page);
+  const album = f.controller.browse('tracks', 'album', data => shown.push(data));
+  assert.deepEqual(shown, [page]);
+  const next = f.controller.browse('tracks', 'another', data => shown.push(data));
+  f.calls[0]!.resolve(page); assert.equal(await album, undefined);
+  f.view = { ...f.view, me: undefined };
+  f.calls[1]!.preview(page); f.calls[1]!.resolve(page);
+  assert.equal(await next, undefined);
+  assert.equal(shown.length, 1);
+});
+
+test('a completed pointer-down request goes straight to the final listing', async () => {
+  const f = fixture(); const page = { tracks: [], playbackAvailable: true };
+  f.controller.prepare('tracks', 'album');
+  f.calls[0]!.preview(page); f.calls[0]!.resolve(page);
+  await Promise.resolve();
+  assert.deepEqual(await f.controller.browse('tracks', 'album', () => assert.fail('Redundant preview')), page);
+  assert.equal(f.calls.length, 1);
 });
 
 test('a search asks only for matching artists: songs are never searched for directly', async () => {

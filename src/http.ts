@@ -12,7 +12,7 @@ import { PreparationManager, PreparationFileStore, savedSourceAvailable } from '
 import { mountPreparations } from './preparation-http.js';
 import { UploadAssets } from './uploads.js';
 import { MediaChecks, setupHostAllowed, guestAddressHelp } from './addressing.js';
-import { artworkSize, catalogueRead, jsonBody, compressJson, sendArtwork, setParticipantCookie } from './http-utils.js';
+import { artworkSize, catalogueRead, jsonBody, compressJson, sendArtwork, setParticipantCookie, startCatalogueStream } from './http-utils.js';
 import { RateLimiter, directHosts, loopbackHosts, readCookie } from './http-guards.js';
 import { EventStreams } from './event-streams.js';
 import { DisplayArtwork } from './display-artwork.js';
@@ -162,6 +162,10 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
   app.post('/api/host/online', jsonBody(z.strictObject({ action: z.enum(['enable', 'disable']), revision }), async (input, _req, res) => {
     res.json(await onlineAccess!.change(input.action, input.revision));
   }));
+  app.get('/api/host/lossless-settings', (_req, res) => res.json(engine.losslessSettings()));
+  app.post('/api/host/lossless-settings', jsonBody(z.strictObject({ enabled: z.boolean(), revision }), async (input, _req, res) => {
+    res.json(await engine.setPreferLossless(input.enabled, input.revision));
+  }));
   app.get('/api/host/playback-settings', (_req, res) => res.json(engine.playbackSettings()));
   app.post('/api/host/playback-settings', jsonBody(z.strictObject({ enabled: z.boolean(), revision }), async (input, _req, res) => {
     res.json(await engine.setAutoReveal(input.enabled, input.revision));
@@ -301,7 +305,16 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
     await engine.advance(input.turnId, participantCredential(req)); res.json(engine.view(participant(req)));
   }));
   app.post('/api/participant/browse', jsonBody(z.strictObject({ kind: z.enum(['artists', 'albums', 'tracks']), value: z.string().trim().min(1).max(1000) }), async (input, req, res) => {
-    await catalogueRead(req, 'browse', async () => res.json(await engine.browse(participantCredential(req), input.kind, input.value)));
+    await catalogueRead(req, 'browse', async () => {
+      const progressive = input.kind === 'tracks' && req.get('Accept') === 'application/x-ndjson';
+      let stream: ReturnType<typeof startCatalogueStream> | undefined;
+      const result = await engine.browse(participantCredential(req), input.kind, input.value, progressive ? page => {
+        stream = startCatalogueStream(req, res);
+        stream.write(JSON.stringify(page) + '\n');
+      } : undefined);
+      if (stream) stream.end(JSON.stringify(result) + '\n');
+      else res.json(result);
+    });
   }));
   app.post('/api/participant/play', jsonBody(z.strictObject({ turnId: turn, previousPlaybackId: turn.nullable(), trackId: z.string().min(1).max(1000) }), async (input, req, res) => {
     await engine.play(participantCredential(req), input.turnId, input.previousPlaybackId, input.trackId); res.json(engine.view(participant(req)));

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.1.21] — 2026-12-14
+
+- Show album tracks as soon as one music service responds. You can play or add a song while Doom Room checks the other services for matching recordings and additional tracks.
+- Prefer lossless audio by default when multiple services offer the same recording. Turn it off in **Settings → Playback** to prefer lower-bandwidth versions. Uploaded files always play from the original file.
+
 ## [2.1.20] — 2026-12-14
 
 - On phones, the playlist now scrolls with the page instead of inside a small box, so you see more of it at once. Closing search returns to where you were, with your next pick still in view.

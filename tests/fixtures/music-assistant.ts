@@ -38,7 +38,9 @@ export async function startMusicAssistantFixture(port = 0) {
   const multiTracks = ['spotify', 'tidal'].map(provider => ({ ...track, provider, item_id: `${provider}-private-track`, uri: `${provider}://track/private-multi-track`,
     name: 'The same recording', artists: [{ ...track.artists[0]!, name: 'Metallica' }], album: { name: 'The same release' }, version: '',
     external_ids: [['musicbrainz_recordingid', '33333333-3333-4333-8333-333333333333']],
-    provider_mappings: [{ item_id: `${provider}-private-track`, provider_domain: provider, available: provider === 'tidal' }] }));
+    provider_mappings: [{ item_id: `${provider}-private-track`, provider_domain: provider, available: provider === 'tidal',
+      audio_format: provider === 'tidal' ? { content_type: 'flac', bit_depth: 16, sample_rate: 44100 }
+        : { content_type: 'ogg', codec_type: '?', bit_rate: 320, bit_depth: 16, sample_rate: 44100 } }] }));
   let catalogueMode = '';
   let metadataArtistName = 'Metallica';
   let itemNumber = 0;
@@ -75,6 +77,7 @@ export async function startMusicAssistantFixture(port = 0) {
   const imageCalls: string[] = [];
   let imageGate: ReturnType<typeof readGate> | undefined;
   let volumeGate: ReturnType<typeof readGate> | undefined;
+  let albumGate: { provider: string; gate: ReturnType<typeof readGate> } | undefined;
   let volumeClamp: number | undefined;
   const calls: { command: string; args: Record<string, unknown> }[] = [];
   const info = { server_id: randomUUID(), onboard_done: true, server_version: '2.fixture', schema_version: 65, min_supported_schema_version: 28 };
@@ -191,6 +194,10 @@ export async function startMusicAssistantFixture(port = 0) {
     }
     else if (command === 'music/albums/album_tracks' && args.item_id === 'fixture-album-full') result = [track, albummate];
     else if (command === 'music/albums/album_tracks') {
+      if (albumGate && albumGate.provider === args.provider_instance_id_or_domain) {
+        const { gate } = albumGate; albumGate = undefined; gate.enter();
+        await gate.released;
+      }
       const tracks = multiTracks.filter(t => t.provider === args.provider_instance_id_or_domain);
       result = catalogueMode ? catalogueMode.startsWith('multi-provider-metadata') ? tracks.map(metadataOnly) : tracks : [track, ...extraTracks];
     }
@@ -295,6 +302,7 @@ export async function startMusicAssistantFixture(port = 0) {
   server.on('connection', () => { connections++; });
   server.listen(port, '127.0.0.1'); await once(server, 'listening');
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, info, queue: primaryQueue, track, player: primaryPlayer, imageCalls,
+    enableBothSources() { for (const song of multiTracks) song.provider_mappings[0]!.available = true; },
     bufferBeforeDelete() { commitOnDelete = true; },
     transition() {
       if (!primaryQueue.current_item || !primaryQueue.next_item) throw new Error('No staged song');
@@ -336,6 +344,7 @@ export async function startMusicAssistantFixture(port = 0) {
     },
     imageMode(mode: typeof imageMode) { imageMode = mode; },
     holdImageReads(count = 1) { imageGate = readGate(count); return imageGate.control; },
+    holdAlbumTracks(provider: string) { albumGate = { provider, gate: readGate() }; return albumGate.gate.control; },
     /** Adds songs to the fixture album ("Fixture artist" → "Fixture album"); each one plays like the fixture song. */
     addTracks(songs: { title: string; artist?: string; album?: string; duration?: number }[]) {
       return songs.map(song => {

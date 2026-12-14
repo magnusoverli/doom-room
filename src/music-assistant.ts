@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { z } from 'zod';
 import { AppError, type CatalogueTrack, type CatalogueArtist, type CatalogueAlbum, type CataloguePage, type Track, type VolumeState } from './model.js';
 import { albumTrackCandidates, browseCatalogueItems, groupCatalogueItems, recordingIds, sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from './catalogue-grouping.js';
@@ -12,6 +13,7 @@ import { background, budget, operation, operationSignal, remaining, requestPrior
 import { BoundedCache } from './bounded-cache.js';
 import { WorkQueue } from './serial.js';
 import { reportedStreamInfoSchema } from './stream-info.js';
+import { catalogueQuality, compareSources } from './source-quality.js';
 export { musicAssistantUrl, maToken, isAllowedAddress, type ArtworkData, type ArtworkSize } from './music-assistant-transport.js';
 
 export type Destination = { id: string; name: string; available: boolean };
@@ -34,7 +36,7 @@ const imageSchema = z.object({ proxy_id: z.string().regex(/^[a-f0-9]{64}$/).null
 const imageFields = { image: imageSchema.nullable().optional().catch(undefined),
   metadata: z.object({ images: z.array(imageSchema.nullable().catch(null)).max(50).nullish().transform(images => images?.filter(image => image !== null) ?? []), explicit: z.boolean().nullable().optional() }).optional().catch(undefined) };
 const externalIds = z.array(z.tuple([z.string().max(100), z.string().max(500)])).max(100).default([]).catch([]);
-const providerMappings = z.array(z.object({ available: z.boolean().default(true), item_id: z.string().min(1).max(2048).optional(),
+const providerMappings = z.array(z.object({ available: z.boolean().default(true), item_id: z.string().min(1).max(2048).optional(), audio_format: catalogueQuality,
   provider_domain: z.string().min(1).max(200).optional(), provider_instance: z.string().min(1).max(200).optional() })).max(100).default([]);
 const identityFields = { external_ids: externalIds, provider_mappings: providerMappings };
 const artistSchema = z.object({ name: z.string().max(500), external_ids: externalIds, ...imageFields });
@@ -50,6 +52,37 @@ const searchTrackSchema = z.object({
   disc_number: z.number().int().nonnegative().optional(), track_number: z.number().int().nonnegative().optional(),
 });
 type ListedTrack = z.infer<typeof searchTrackSchema>;
+type SourceMapping = Partial<ListedTrack['provider_mappings'][number]>;
+function mapsSource(mapping: SourceMapping, source: RecordingReference) {
+  return source.itemId === mapping.item_id && (source.provider === mapping.provider_instance || source.provider === mapping.provider_domain);
+}
+function referenceId(kind: MediaRef['kind'], provider: string, itemId: string, uri: string, version: string) {
+  return `ma:${createHash('sha256').update(JSON.stringify([kind, provider, itemId, uri, version])).digest('hex')}`;
+}
+function sourceReference({ itemId, provider, uri, version, quality, available }: RecordingReference): RecordingReference {
+  return { itemId, provider, uri, version, ...(quality && { quality }), ...(available === false && { available }) };
+}
+
+/** Keep the original URIs and per-source hints across saves. A canonical response
+ * can supply additional concrete mappings, as well as refresh existing hints. */
+function savedRecording(ref: RecordingDescriptor, media: z.infer<typeof recordingEvidenceSchema>, mappings: SourceMapping[]): RecordingDescriptor {
+  const primary = sourceReference(ref);
+  const alternatives = (ref.equivalents ?? []).map(sourceReference);
+  for (const mapping of mappings) {
+    const provider = mapping.provider_instance ?? mapping.provider_domain;
+    if (!mapping.item_id || !provider) continue;
+    let source = mapsSource(mapping, primary) ? primary : alternatives.find(other => mapsSource(mapping, other));
+    if (!source) {
+      if (alternatives.length >= 8) continue;
+      source = { provider, itemId: mapping.item_id, uri: `${provider}://track/${mapping.item_id}`, version: media.version };
+      alternatives.push(source);
+    }
+    if (mapping.audio_format) source.quality = mapping.audio_format;
+    if (mapping.available === false) source.available = false;
+  }
+  return { ...primary, identity: recordingEvidenceSchema.parse(media),
+    ...(alternatives.length ? { equivalents: alternatives } : {}) };
+}
 const mediaSchema = z.object({ item_id: z.string().min(1).max(2048), provider: z.string().min(1).max(200),
   name: z.string().min(1).max(1000), uri: z.string().max(4096).nullable().optional(), version: z.string().max(500).default(''), artist_type: z.string().max(100).optional(), ...imageFields, ...identityFields });
 const albumSchema = mediaSchema.extend({ year: z.number().int().nullable().optional(), artists: searchTrackSchema.shape.artists,
@@ -59,7 +92,7 @@ const searchedAlbum = albumSchema.extend({ artists: z.array(artistSchema.extend(
   item_id: mediaSchema.shape.item_id.optional(), provider: mediaSchema.shape.provider.optional(),
   provider_mappings: providerMappings,
 })).max(100) });
-type MediaRef = { kind: 'artist' | 'album' | 'track'; itemId: string; provider: string; sourceLabel: string; uri: string; version: string; artwork?: string; artistArtwork?: string; available?: boolean; identity?: z.infer<typeof recordingEvidenceSchema>; artist?: IdentityMedia };
+type MediaRef = RecordingReference & { kind: 'artist' | 'album' | 'track'; sourceLabel: string; artwork?: string; artistArtwork?: string; identity?: z.infer<typeof recordingEvidenceSchema>; artist?: IdentityMedia; mappings?: SourceMapping[] };
 type BrowseGroup = { kind: MediaRef['kind']; sources: string[] };
 const referenceLifetime = 12 * 60 * 60_000;
 type Media = z.infer<typeof mediaSchema>;
@@ -196,7 +229,7 @@ export class MusicAssistantClient implements MusicAssistantReader {
   }
   private remember(kind: MediaRef['kind'], media: z.infer<typeof mediaSchema>, artistArtwork?: string): string {
     const uri = media.uri || `${media.provider}://${kind}/${media.item_id}`;
-    const id = `ma:${createHash('sha256').update(JSON.stringify([kind, media.provider, media.item_id, uri, media.version])).digest('hex')}`;
+    const id = referenceId(kind, media.provider, media.item_id, uri, media.version);
     const previous = this.references.get(id);
     this.references.set(id, { kind, itemId: media.item_id, provider: media.provider, sourceLabel: this.sourceName(media), uri, version: media.version,
       artwork: this.image(media) ?? previous?.artwork, artistArtwork: artistArtwork ?? previous?.artistArtwork,
@@ -354,8 +387,10 @@ export class MusicAssistantClient implements MusicAssistantReader {
     const artistArtwork = this.image(media.artists[0]);
     const id = this.remember('track', media, artistArtwork); const ref = this.references.get(id)!;
     ref.artwork = this.image(media) ?? this.image(media.album) ?? ref.artwork;
-    const ownMapping = media.provider_mappings.filter(p => p.item_id === media.item_id && (p.provider_instance === media.provider || p.provider_domain === media.provider));
+    const ownMapping = media.provider_mappings.filter(p => mapsSource(p, ref));
     ref.available = media.is_playable && (ownMapping.length ? ownMapping : media.provider_mappings).some(p => p.available);
+    ref.quality = ownMapping.find(p => p.available && p.audio_format)?.audio_format ?? ownMapping.find(p => p.audio_format)?.audio_format;
+    if (ownMapping.length < media.provider_mappings.length) ref.mappings = media.provider_mappings;
     return { id, title: this.redact(media.name),
       artist: this.redact(media.artists.map(a => a.name).filter(Boolean).join(', ') || 'Unknown artist'),
       album: this.redact(media.album?.name ?? ''), version: this.redact(media.version), provider: this.sourceName(media),
@@ -418,21 +453,11 @@ export class MusicAssistantClient implements MusicAssistantReader {
   }
   /** A saved descriptor for a track Music Assistant listed moments ago (search or album tracks), built from
    * that answer instead of asking again. Playback still resolves and verifies the exact recording. */
-  listedRecording(track: CatalogueTrack): Omit<Extract<SavedSelection, { source: 'music-assistant' }>, 'source' | 'sourceBindingId'> {
-    const ref = this.recording(track.id); const identity = ref.identity;
+  listedRecording(track: CatalogueTrack, preferLossless = true): Omit<Extract<SavedSelection, { source: 'music-assistant' }>, 'source' | 'sourceBindingId'> {
+    const ref = this.recording(track.id, preferLossless); const identity = ref.identity;
     if (!identity) throw new AppError(422, 'This result has no exact recording identity. Search for it again.');
     if (JSON.stringify([ref, identity]).includes(this.token)) throw new AppError(502, 'The source returned an invalid recording identity.');
-    const equivalents = new Map<string, RecordingReference>();
-    for (const candidate of [...(ref.equivalents ?? []), ...(identity.provider_mappings ?? []).flatMap(mapping => {
-      if (mapping.item_id === ref.itemId && (mapping.provider_instance === ref.provider || mapping.provider_domain === ref.provider)) return [];
-      const provider = mapping.provider_instance ?? mapping.provider_domain;
-      return provider && mapping.item_id ? [{ provider, itemId: mapping.item_id, uri: `${provider}://track/${mapping.item_id}`, version: identity.version }] : [];
-    })]) {
-      if (candidate.provider === ref.provider && candidate.itemId === ref.itemId) continue;
-      equivalents.set(JSON.stringify([candidate.provider, candidate.itemId]), candidate);
-    }
-    return { recording: { itemId: ref.itemId, provider: ref.provider, uri: ref.uri, version: ref.version, identity,
-        ...(equivalents.size ? { equivalents: [...equivalents.values()].slice(0, 8) } : {}) },
+    return { recording: savedRecording(ref, identity, ref.mappings ?? []),
       metadata: { title: track.title, artist: track.artist, album: track.album, version: ref.version, provider: ref.sourceLabel ?? track.provider, duration: track.duration,
         artworkId: ref.artwork ?? track.artwork, artistArtworkId: ref.artistArtwork ?? track.artistArtwork } };
   }
@@ -530,17 +555,32 @@ export class MusicAssistantClient implements MusicAssistantReader {
       return { ...page, items };
     });
   }
-  async tracks(albumId: string): Promise<CataloguePage<CatalogueTrack>> {
+  /** Show the first non-empty source while the same request finishes the union.
+   * A cached result can finish in this turn without sending a redundant preview. */
+  async tracks(albumId: string, preview?: (tracks: CatalogueTrack[]) => void): Promise<CataloguePage<CatalogueTrack>> {
+    if (!preview || !albumId.startsWith('group:')) return this.albumTracks(albumId);
+    let ready!: (items: ListedTrack[]) => void;
+    const first = new Promise<ListedTrack[]>(resolve => { ready = resolve; });
+    const complete = this.albumTracks(albumId, ready);
+    const result = await Promise.race([complete, first.then(items => nextTurn(items))]);
+    if (Array.isArray(result)) {
+      remaining(Infinity);
+      preview(await this.grouped('track', result, t => this.track(t)));
+    }
+    return complete;
+  }
+  private async albumTracks(albumId: string, ready?: (items: ListedTrack[]) => void): Promise<CataloguePage<CatalogueTrack>> {
     return this.compatible('Music Assistant returned an incompatible album-track response.', async () => {
       const page = await this.browseMany(albumId, 'album', async ref => {
         const result = z.array(searchTrackSchema).max(maxListingItems).parse(await this.read('/api', 'music/albums/album_tracks', {
         item_id: ref.itemId, provider_instance_id_or_domain: ref.provider, in_library_only: false,
         }));
-        return result.map(t => {
+        for (const t of result) {
           const item = this.track(t); const trackRef = this.references.get(item.id)!;
           trackRef.artwork ??= ref.artwork; trackRef.artistArtwork ??= ref.artistArtwork;
-          return t;
-        });
+        }
+        if (result.length) ready?.(result);
+        return result;
       });
       if (albumId.startsWith('group:')) await this.enrichAlbumTracks(page.items);
       return { ...page, items: await this.grouped('track', page.items, t => this.track(t)) }; // First source order, including discs; unmatched tracks follow.
@@ -621,20 +661,31 @@ export class MusicAssistantClient implements MusicAssistantReader {
     return { album: { name: this.redact(album.name), artist: this.redact(media.artists.map(artist => artist.name).filter(Boolean).join(', ')) },
       tracks: page.items, current, ...(page.notices ? { notices: page.notices } : {}) };
   }
-  async resolveTrack(id: string) {
-    const ref = this.recording(id);
-    return this.resolveRecording(ref);
+  async resolveTrack(id: string, preferLossless = true) {
+    const ref = this.recording(id, preferLossless);
+    return this.resolveRecording(ref, preferLossless);
   }
-  private recording(id: string): RecordingDescriptor & { artwork?: string; artistArtwork?: string; sourceLabel?: string } {
+  private recording(id: string, preferLossless: boolean): MediaRef & RecordingDescriptor {
     if (!id.startsWith('group:')) return this.reference(id, 'track');
-    const refs = this.group(id, 'track', 'This catalogue result expired. Search again.').sort((a, b) => Number(b.available) - Number(a.available));
+    const refs = this.group(id, 'track', 'This catalogue result expired. Search again.').sort((a, b) => compareSources(a, b, preferLossless));
     const first = refs[0]!;
-    return { ...first, equivalents: refs.slice(1, 9).map(({ itemId, provider, uri, version }) => ({ itemId, provider, uri, version })) };
+    return { ...first, equivalents: refs.slice(1, 9).map(sourceReference) };
   }
-  private async exactRecording(ref: RecordingDescriptor & { artwork?: string; artistArtwork?: string }, requireAvailable: boolean) {
+  private async exactRecording(ref: RecordingDescriptor & { artwork?: string; artistArtwork?: string }, requireAvailable: boolean, preferLossless = true) {
     if (ref.provider === 'library' && !ref.identity) throw new AppError(422, 'This library result has no exact source selection. Search for the recording again.');
     let last: unknown;
-    for (const candidate of [ref, ...(ref.equivalents ?? [])]) {
+    const candidates = [ref, ...(ref.equivalents ?? [])].map(sourceReference);
+    if (requireAvailable && candidates.length > 1) {
+      // Older playlists can reuse format hints from a recent browse of the
+      // exact URI, without discovery requests or adding any new candidates.
+      for (const source of candidates) {
+        const recent = this.references.get(referenceId('track', source.provider, source.itemId, source.uri, source.version));
+        source.quality = recent?.quality ?? source.quality;
+        source.available = recent?.available ?? source.available;
+      }
+      candidates.sort((a, b) => compareSources(a, b, preferLossless));
+    }
+    for (const [index, candidate] of candidates.entries()) {
       let value: unknown;
       try { value = await this.read('/api', 'music/item_by_uri', { uri: candidate.uri, allow_update_metadata: false }); }
       catch (error) {
@@ -647,39 +698,42 @@ export class MusicAssistantClient implements MusicAssistantReader {
       }
       const item = this.track(raw.data);
       item.artwork ??= ref.artwork; item.artistArtwork ??= ref.artistArtwork;
-      if (requireAvailable && !item.available) { last = new AppError(422, 'This recording is unavailable through the connected music sources.'); continue; }
+      let chosen = candidate;
+      if (requireAvailable) {
+        // A canonical library detail can verify several saved sources at once,
+        // even for playlists created before format hints were saved.
+        const verified = candidates.slice(index).flatMap(source => {
+          if (!matchesReference(raw.data, source)) return [];
+          const mappings = raw.data.provider_mappings.filter(mapping => mapsSource(mapping, source));
+          const active = mappings.find(mapping => mapping.available);
+          if (mappings.length && !active) return [];
+          return [{ ...source, available: true, quality: active?.audio_format ?? source.quality }];
+        });
+        const best = verified.sort((a, b) => compareSources(a, b, preferLossless))[0];
+        if (!item.available || !best) { last = new AppError(422, 'This recording is unavailable through the connected music sources.'); continue; }
+        chosen = best;
+      }
       // Canonical library mappings are MA's identity evidence; retain their concrete
       // stream identities before Play so newly substituted mappings are not trusted.
-      const allowedSources: RecordingReference[] = [candidate];
+      const allowedSources: RecordingReference[] = [chosen];
       for (const mapping of raw.data.provider_mappings) if (mapping.item_id) {
         for (const provider of [mapping.provider_instance, mapping.provider_domain]) if (provider) allowedSources.push({
           provider, itemId: mapping.item_id, uri: `${provider}://track/${mapping.item_id}`, version: raw.data.version,
         });
       }
-      return { item, media: raw.data, allowedSources, candidate };
+      return { item, media: raw.data, allowedSources, candidate: chosen };
     }
     throw last ?? new AppError(422, 'The selected recording is unavailable.');
   }
-  async captureTrack(id: string): Promise<Omit<Extract<SavedSelection, { source: 'music-assistant' }>, 'source' | 'sourceBindingId'>> {
-    const ref = this.recording(id); const { item, media } = await this.exactRecording(ref, false);
+  async captureTrack(id: string, preferLossless = true): Promise<Omit<Extract<SavedSelection, { source: 'music-assistant' }>, 'source' | 'sourceBindingId'>> {
+    const ref = this.recording(id, preferLossless); const { item, media } = await this.exactRecording(ref, false);
     if (JSON.stringify([ref, recordingEvidenceSchema.parse(media)]).includes(this.token)) throw new AppError(502, 'The source returned an invalid recording identity.');
-    const equivalents = new Map<string, RecordingReference>();
-    for (const candidate of [...(ref.equivalents ?? []), ...media.provider_mappings.flatMap(mapping => {
-      if (mapping.item_id === ref.itemId && (mapping.provider_instance === ref.provider || mapping.provider_domain === ref.provider)) return [];
-      const provider = mapping.provider_instance ?? mapping.provider_domain;
-      return provider && mapping.item_id ? [{ provider, itemId: mapping.item_id,
-        uri: `${provider}://track/${mapping.item_id}`, version: media.version }] : [];
-    })]) {
-      if (candidate.provider === ref.provider && candidate.itemId === ref.itemId) continue;
-      equivalents.set(JSON.stringify([candidate.provider, candidate.itemId]), candidate);
-    }
-    return { recording: { itemId: ref.itemId, provider: ref.provider, uri: ref.uri, version: ref.version,
-        identity: recordingEvidenceSchema.parse(media), ...(equivalents.size ? { equivalents: [...equivalents.values()].slice(0, 8) } : {}) },
+    return { recording: savedRecording(ref, media, media.provider_mappings),
       metadata: { title: item.title, artist: item.artist, album: item.album, version: item.version, provider: item.provider, duration: item.duration,
         artworkId: item.artwork, artistArtworkId: item.artistArtwork } };
   }
-  async resolveRecording(ref: RecordingDescriptor & { artwork?: string; artistArtwork?: string }): Promise<{ track: Track; uri: string; itemId: string; provider: string; version: string; allowedSources?: RecordingReference[]; identity?: IdentityMedia }> {
-    const { item, media, candidate, allowedSources } = await this.exactRecording(ref, true);
+  async resolveRecording(ref: RecordingDescriptor & { artwork?: string; artistArtwork?: string }, preferLossless = true): Promise<{ track: Track; uri: string; itemId: string; provider: string; version: string; allowedSources?: RecordingReference[]; identity?: IdentityMedia }> {
+    const { item, media, candidate, allowedSources } = await this.exactRecording(ref, true, preferLossless);
     return { track: { id: item.id, title: item.version ? `${item.title} (${item.version})` : item.title,
        artist: item.artist, album: item.album, duration: item.duration ?? 0, artwork: item.artwork, artistArtwork: item.artistArtwork },
        uri: candidate.uri, itemId: candidate.itemId, provider: candidate.provider, version: candidate.version,

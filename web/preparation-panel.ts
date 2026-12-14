@@ -108,17 +108,22 @@ export class PreparationPanel {
     details.addEventListener('toggle', () => { if (details.isConnected) { if (details.open) this.open.add(key); else this.open.delete(key); } });
     this.disclosures.set(key, details); return details;
   }
-  addButton(track: CatalogueTrack) {
+  private added(track: CatalogueTrack) {
+    return this.library.added.has(track.id) || Boolean(track.previewId && this.library.added.has(track.previewId));
+  }
+  private addTracks = new WeakMap<HTMLButtonElement, CatalogueTrack>();
+  addButton(initial: CatalogueTrack) {
     const button = this.button('Add to list', async () => {
-      if (this.library.added.has(track.id)) return;
+      // A verified group may have replaced the source since this button was mounted.
+      const track = this.addTracks.get(button)!;
+      if (this.added(track) || button.getAttribute('aria-busy') === 'true') return;
       await this.library.add(track);
-      if (this.library.added.has(track.id)) this.feedback.textContent = `Added ${track.title} to your list.`;
-    }, true, `save-${track.id}`);
+      if (this.added(track)) this.feedback.textContent = `Added ${track.title} to your list.`;
+    }, true, `save-${initial.id}`);
     button.classList.add('catalogue-action');
-    button.dataset.preparationTrack = track.id;
     const short = el('span', 'Add', 'catalogue-action-short'); attr(short, 'aria-hidden', 'true');
     children(button, buttonIcon('add', 'catalogue-action-icon'), el('span', 'Add to list', 'catalogue-action-full'), short);
-    this.updateAddButton(button);
+    this.updateAddButton(button, initial);
     return button;
   }
   /** One persistent action for the album currently shown in the mobile search heading. */
@@ -127,9 +132,9 @@ export class PreparationPanel {
       const button = this.button('', async () => {
         const current = this.albumAdd!;
         const album = current.album; const tracks = [...current.tracks];
-        if (!current.online || this.library.locked || !tracks.length || tracks.every(track => this.library.added.has(track.id))) return;
+        if (!current.online || this.library.locked || !tracks.length || tracks.every(track => this.added(track))) return;
         await this.library.addAlbum(album, tracks);
-        if (tracks.every(track => this.library.added.has(track.id))) this.feedback.textContent = `${album.name} is in your playlist.`;
+        if (tracks.every(track => this.added(track))) this.feedback.textContent = `${album.name} is in your playlist.`;
       }, true, 'save-album');
       button.classList.add('catalogue-action', 'album-add');
       children(button, buttonIcon('add', 'catalogue-action-icon'), el('span', 'Add album', 'catalogue-action-short'));
@@ -140,7 +145,7 @@ export class PreparationPanel {
   private updateAlbumButton() {
     if (!this.albumAdd) return;
     const { button, album, tracks, online } = this.albumAdd;
-    const added = tracks.length > 0 && tracks.every(track => this.library.added.has(track.id));
+    const added = tracks.length > 0 && tracks.every(track => this.added(track));
     const saving = !added && this.library.isQueued('add-album', body => body.albumId === album.id);
     const caption = saving ? 'Adding…' : added ? 'Added' : 'Add album';
     text(button.querySelector('.catalogue-action-short')!, caption);
@@ -195,10 +200,14 @@ export class PreparationPanel {
     if (scrollY !== top) window.scrollTo({ top, behavior: 'instant' });
   }
   stopUploads() { this.uploads.stop(); this.replacer.stop(); this.importer.dispose(); this.hideUndo(); }
-  updateAddButton(button: HTMLButtonElement) {
-    const trackId = button.dataset.preparationTrack!;
-    const added = this.library.added.has(trackId);
-    const saving = !added && this.library.isQueued('add', body => body.trackId === trackId);
+  updateAddButton(button: HTMLButtonElement, track = this.addTracks.get(button)) {
+    if (!track) return;
+    if (this.addTracks.get(button) !== track) {
+      this.addTracks.set(button, track);
+      button.dataset.preparationTrack = track.id;
+    }
+    const added = this.added(track);
+    const saving = !added && this.library.isQueued('add', body => body.trackId === track.id || (track.previewId !== undefined && body.trackId === track.previewId));
     // Only the queued songs say Saving. Keep both captions and the SVG mounted across state changes.
     text(button.querySelector('.catalogue-action-full')!, added ? 'Added ✓' : 'Add to list');
     text(button.querySelector('.catalogue-action-short')!, added ? 'Added' : saving ? 'Saving' : 'Add');

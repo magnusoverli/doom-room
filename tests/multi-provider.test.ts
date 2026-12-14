@@ -572,8 +572,25 @@ async function pairedAlbum(t: TestContext, listing: (provider: string) => unknow
   t.after(() => client.close());
   const group = (await client.artists('bremnes')).items[0]!;
   const album = (await client.albums(group.id)).items[0]!;
-  return { client, browse: () => client.tracks(album.id), reads, get peak() { return peak; } };
+  return { client, browse: (preview?: Parameters<MusicAssistantClient['tracks']>[1]) => client.tracks(album.id, preview), reads, get peak() { return peak; } };
 }
+
+test('track previews do not wait for ISRC checks, expose duplicates or repeat work on a cache hit', { timeout: 5000 }, async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; }); t.after(release);
+  const f = await pairedAlbum(t, provider => [albumSong(provider, 1)], async () => {
+    await held; return albumSong('spotify', 1, true);
+  });
+  let count = 0;
+  const page = await f.browse(tracks => {
+    count++; assert.deepEqual(tracks.map(item => item.title), ['Song 1']);
+    assert.equal(tracks[0]!.sources, undefined);
+    release();
+  });
+  assert.equal(count, 1); assert.equal(page.items.length, 1); assert.equal(page.items[0]!.sources!.length, 2);
+  assert.deepEqual(await f.browse(() => assert.fail('Cached union should arrive directly')), page);
+  assert.deepEqual(f.reads, ['spotify://track/1']);
+});
 
 test('album browsing fills only missing recording IDs, shares reads and keeps both exact sources for saving', async t => {
   const songs = Array.from({ length: 11 }, (_, i) => i + 1);

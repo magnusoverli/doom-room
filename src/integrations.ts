@@ -280,6 +280,8 @@ export class IntegrationManager implements CatalogueProvider {
     } finally { this.checking = false; this.changed(); }
   }
   attachPlayback(playback: PlaybackController): void { this.playback = playback; }
+  private preferLossless = () => true;
+  attachLosslessPreference(read: () => boolean) { this.preferLossless = read; }
   close() { this.closed = true; this.stopMonitoring(); this.observation++; this.cachedReader?.close?.(); this.cachedReader = undefined; }
   async drain() { await this.inspection?.pending.catch(() => {}); await this.queue.drain(); }
   private getReader(): MusicAssistantReader {
@@ -352,7 +354,7 @@ export class IntegrationManager implements CatalogueProvider {
     const track = await bulkCatalogue(() => findSong(finder, song));
     if (revision !== this.catalogueRevision || sourceBindingId !== this.sourceBindingId) throw new AppError(409, 'The music connection changed during the import. Import the list again; songs already added are kept.');
     if (!track) return undefined;
-    const selection: SavedSelection = { source: 'music-assistant', sourceBindingId, ...api.listedRecording(track) };
+    const selection: SavedSelection = { source: 'music-assistant', sourceBindingId, ...api.listedRecording(track, this.preferLossless()) };
     this.importedSongs.set(key, selection, { expires: Date.now() + 24 * 60 * 60_000 });
     return structuredClone(selection);
   }
@@ -365,7 +367,7 @@ export class IntegrationManager implements CatalogueProvider {
     this.services = { revision, domains, expires: Date.now() + 5 * 60_000 };
     return domains;
   }
-  async browse(kind: 'artists' | 'albums' | 'tracks', value: string, context: string): Promise<CatalogueBrowse> {
+  async browse(kind: 'artists' | 'albums' | 'tracks', value: string, context: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
     const revision = this.catalogueRevision; const api = this.getApi();
     let result: CatalogueBrowse;
     if (kind === 'artists') {
@@ -375,15 +377,36 @@ export class IntegrationManager implements CatalogueProvider {
       const page = await api.albums(this.unseal(value, 'artist', context));
       result = { playbackAvailable: this.playbackAvailable, notices: page.notices, albums: page.items.map(a => this.catalogueItem(a, 'album', context)) };
     } else {
-      const page = await api.tracks(this.unseal(value, 'album', context));
-      result = { playbackAvailable: this.playbackAvailable, notices: page.notices, tracks: page.items.map(t => this.catalogueItem(t, 'track', context)) };
+      // Only correlate the two private projections by exact references, never by
+      // title or position. A newly verified group gets its own playback capability.
+      const shown = new Map<string, string>();
+      const page = await api.tracks(this.unseal(value, 'album', context), preview && (items => {
+        if (revision !== this.catalogueRevision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
+        const tracks = items.map(item => {
+          const track = this.catalogueItem(item, 'track', context);
+          shown.set(item.id, track.id);
+          return track;
+        });
+        preview({ playbackAvailable: this.playbackAvailable, tracks });
+      }));
+      const tracks = page.items.map(item => {
+        const track = this.catalogueItem(item, 'track', context);
+        const same = shown.get(item.id);
+        if (same) track.id = same;
+        else {
+          const source = item.sources?.find(s => shown.has(s.id));
+          if (source) track.previewId = shown.get(source.id);
+        }
+        return track;
+      });
+      result = { playbackAvailable: this.playbackAvailable, notices: page.notices, tracks };
     }
     if (revision !== this.catalogueRevision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
     return result;
   }
   async resolve(id: string, context: string) {
     const revision = this.state.revision; const catalogueRevision = this.catalogueRevision; const api = this.getApi();
-    const result = await api.resolveTrack(this.unseal(id, 'track', context));
+    const result = await api.resolveTrack(this.unseal(id, 'track', context), this.preferLossless());
     if (catalogueRevision !== this.catalogueRevision) throw new AppError(409, 'The catalogue connection changed. Browse again.');
     if (revision !== this.state.revision) throw new AppError(409, 'Playback setup changed during lookup. Your prepared choice is still available; try playing it again.');
     return { ...result, track: this.withArtwork({ ...result.track, id }, context), revision };
@@ -391,7 +414,7 @@ export class IntegrationManager implements CatalogueProvider {
   async captureSaved(id: string, context: string): Promise<SavedSelection> {
     const epoch = this.catalogueRevision; const sourceBindingId = this.sourceBindingId;
     if (!sourceBindingId) throw new AppError(409, 'Save a catalogue connection before adding this selection.');
-    const descriptor = await this.getApi().captureTrack(this.unseal(id, 'track', context));
+    const descriptor = await this.getApi().captureTrack(this.unseal(id, 'track', context), this.preferLossless());
     if (epoch !== this.catalogueRevision || sourceBindingId !== this.sourceBindingId) throw new AppError(409, 'The catalogue changed during capture. Browse again; your saved list was kept.');
     return { source: 'music-assistant', sourceBindingId, ...descriptor };
   }
@@ -424,7 +447,7 @@ export class IntegrationManager implements CatalogueProvider {
   }
   async resolveSaved(selection: SavedSelection, context: string, trackId: string) {
     const saved = this.savedSource(selection); const revision = this.state.revision; const epoch = this.catalogueRevision;
-    const result = await this.getApi().resolveRecording({ ...saved.recording, artwork: saved.metadata.artworkId, artistArtwork: saved.metadata.artistArtworkId });
+    const result = await this.getApi().resolveRecording({ ...saved.recording, artwork: saved.metadata.artworkId, artistArtwork: saved.metadata.artistArtworkId }, this.preferLossless());
     this.savedSource(saved);
     if (revision !== this.state.revision || epoch !== this.catalogueRevision) throw new AppError(409, 'Playback setup changed during lookup. Your saved list was kept; review the destination and try again.');
     const track = this.withArtwork({ ...result.track, id: trackId }, context);
