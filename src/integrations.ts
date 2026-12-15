@@ -491,7 +491,7 @@ export class IntegrationManager implements CatalogueProvider {
       if (revision !== this.state.revision || epoch !== this.catalogueRevision) throw new AppError(409, 'Playback settings changed during file lookup. Try again after reviewing the destination.');
       if (!lease.observed) throw new AppError(422, 'Music Assistant did not reach this application’s uploaded file. Check the uploaded-file playback address. No audio was started.');
       return { ...resolved, revision, uploaded: true, release: lease.revoke, suspend: lease.suspend,
-        track: { id: trackId, title: selection.metadata.title, artist: selection.metadata.artist, album: selection.metadata.album, duration: selection.metadata.duration ?? 0,
+        track: { id: trackId, upload: true as const, title: selection.metadata.title, artist: selection.metadata.artist, album: selection.metadata.album, duration: selection.metadata.duration ?? 0,
           ...(selection.artworkAssetId ? { artwork: `${artworkPath}upload:${this.seal(selection.assetId, 'upload-image', context)}`,
             artworkIdentity: this.savedImageIdentity(trackId, 'artwork') } : {}) } };
     } catch (error) { lease.revoke(); throw error; }

@@ -2,6 +2,7 @@ import type { CatalogueAlbum, CatalogueTrack, View } from '../src/model';
 import type { PreparedEntryView } from '../src/preparations';
 import { el } from './dom';
 import { artwork } from './media';
+import { avatar } from './visuals';
 import { PreparationController } from './preparation-controller';
 import { UploadPanel } from './upload-panel';
 import { workspaceGrid, slot } from './page-layout';
@@ -406,6 +407,13 @@ export class PreparationPanel {
     let cached = this.rows.get(entry.id);
     if (!cached || cached.key !== key) {
       const row = this.row(entry); row.dataset.entryId = entry.id; row.prepend(dragHandle(), el('span', '', 'saved-number'));
+      if (entry.playedBy?.length) {
+        const title = row.querySelector('strong')!;
+        const line = el('div', undefined, 'saved-title-line');
+        const markers = el('span', undefined, 'saved-players');
+        markers.append(...entry.playedBy.map(({ id, nickname }) => avatar({ id, nickname })));
+        title.replaceWith(line); line.append(title, markers);
+      }
       row.querySelector('.result-identity > div:last-child')!.prepend(el('span', 'Your next pick', 'saved-next-label'));
       // Reordering is by dragging the row itself; the row's buttons replace or remove the song.
       const controls = el('div', undefined, 'saved-actions');

@@ -276,6 +276,11 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
     res.clearCookie('doom_room_preparation', { path: `${requestBase(req)}/api/participant/preparations` }); res.json({ ok: true });
   }));
   app.get('/api/host/users', (_req, res) => res.json(users.directoryView('', true)));
+  app.post('/api/host/reset-room', jsonBody(z.strictObject({ confirm: z.literal(true) }), async (_input, req, res) => {
+    if (!ingressContext(req)) throw new AppError(403, 'Open Settings through Home Assistant to reset the room.');
+    await users.resetRoom(() => uploads.reset());
+    res.json(users.directoryView('', true));
+  }));
   app.post('/api/host/users/pin', jsonBody(z.strictObject({ userId: turn, pin: pinSchema }), async (input, _req, res) => {
     await users.setPin(input.userId, input.pin); res.json(users.directoryView('', true));
   }));

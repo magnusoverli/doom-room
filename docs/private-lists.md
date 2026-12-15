@@ -52,6 +52,16 @@ Existing remembered browsers are invited to choose their first PIN. Stored priva
 
 PINs provide casual privacy on the trusted LAN. Host controls, including PIN reset, retain the app's existing unauthenticated LAN model. PIN verifiers use salted asynchronous scrypt; five incorrect attempts trigger an initial one-minute cooldown. Independent, one-year browser sessions use HttpOnly cookies with hashed credentials stored in `users.json`. Back up that file together with room state, preparations and uploads.
 
+## Previous plays
+
+Small overlapping initials beside an upcoming song identify other people who have played it. Each person appears once, even if they played it several times. Adding or queueing a song never counts. A hidden song counts when revealed, or when it ends or is skipped after at least half has played. Songs that start visible count at halfway. Pauses and skipped audio do not count; replaying a section adds listening time.
+
+Matches use artist and title across providers, ignoring remaster labels but keeping distinct performances. Uploads also need a matching duration within three seconds. History survives restarts in `play-history.json`.
+
+## Reset room
+
+Open **Host → Settings → Users** through Home Assistant and confirm **Reset room**. This stops room playback, signs everyone out and permanently removes users, PINs, photos, playlists, uploads, previous plays and the listening order. Music Assistant, the speaker, Tailscale, online invitations and all other settings are kept. If cleanup is interrupted, retry **Reset room**.
+
 ## Permanently delete a user
 
 In **Host → Settings → Users**, choose **Manage** beside the person's name/avatar, then **Delete user**. Confirm the named user to permanently remove their account, playlist, history and uploaded files. All their devices are signed out. Any remaining listening-order seat is removed; deleting the current listener stops their playback and advances the turn.

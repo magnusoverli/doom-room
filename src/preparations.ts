@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { AppError } from './model.js';
+import { AppError, type Person } from './model.js';
 import { writePrivateJson, removePrivateFile, fileStamp } from './store.js';
 import { KeyedSerialQueue } from './serial.js';
 import { BoundedCache } from './bounded-cache.js';
@@ -150,6 +150,7 @@ function freezeSnapshot(value: unknown): void {
 }
 
 export type PreparedEntryView = {
+  playedBy?: Person[];
   id: string; source: SavedSelection['source']; title: string; artist: string; album: string;
   version: string; provider: string; duration: number | null; addedAt: number; playedAt?: number; playCount: number;
   artwork?: string; artistArtwork?: string; sourceAvailable?: boolean;
@@ -191,6 +192,15 @@ const fingerprint = (selection: SavedSelection) => hash(JSON.stringify(selection
 
 /** Independent private persistence. Never touches Engine transactions, playback readiness, or speaker commands. */
 export class PreparationManager {
+  playedBy?: (ownerId: string, selection: SavedSelection) => Person[];
+  refreshHistory() {
+    for (const owner of this.events.eventNames()) if (typeof owner === 'string') {
+      void this.serial(owner, async () => {
+        const state = await (this.store.snapshot?.(owner) ?? this.store.load(owner));
+        if (state) this.publish(state, true);
+      }).catch(() => {});
+    }
+  }
   private credentialAllowed: (ownerId: string, hash: string) => boolean = () => true;
   setCredentialPolicy(policy: (ownerId: string, hash: string) => boolean) { this.credentialAllowed = policy; }
   withOwner<T>(ownerId: string, work: () => Promise<T>) { return this.serial(ownerId, work); }
@@ -224,14 +234,18 @@ export class PreparationManager {
   }
   private view(state: PreparationState): PreparationView {
     const byId = new Map(state.entries.map(item => [item.id, item]));
-    const entry = (item: Entry): PreparedEntryView => ({ id: item.id, source: item.selection.source,
+    const entry = (item: Entry): PreparedEntryView => {
+      const playedBy = item.state === 'upcoming' && this.playedBy?.(state.ownerId, item.selection);
+      return { id: item.id, source: item.selection.source,
+      ...(playedBy && playedBy.length ? { playedBy } : {}),
       title: item.selection.metadata.title, artist: item.selection.metadata.artist, album: item.selection.metadata.album,
       version: item.selection.metadata.version, provider: item.selection.metadata.provider, duration: item.selection.metadata.duration,
       addedAt: item.addedAt, ...(item.playedAt === undefined ? {} : { playedAt: item.playedAt }), playCount: item.playbackIds.length,
       ...((item.selection.metadata.artworkId && item.selection.metadata.artworkId !== 'demo-cover') || (item.selection.source === 'upload' && item.selection.artworkAssetId)
         ? { artwork: `/api/participant/preparations/artwork/${item.id}/artwork` } : {}),
       ...(item.selection.metadata.artistArtworkId ? { artistArtwork: `/api/participant/preparations/artwork/${item.id}/artistArtwork` } : {}),
-      ...(this.sourceAvailable ? { sourceAvailable: this.sourceAvailable(item.selection) } : {}) });
+      ...(this.sourceAvailable ? { sourceAvailable: this.sourceAvailable(item.selection) } : {}) };
+    };
     return { ownerId: state.ownerId, revision: state.revision, capacity: { upcoming: preparationLimits.upcoming, entries: preparationLimits.entries },
       upcoming: state.order.map(key => entry(byId.get(key)!)),
       played: state.entries.filter(item => item.state === 'played').sort((a, b) => b.playedAt! - a.playedAt!).map(entry),
@@ -245,8 +259,9 @@ export class PreparationManager {
   }
   /** Look ahead without reserving the head: playlist edits must remain available while it buffers. */
   watchOwner(ownerId: string, changed: () => void) {
-    this.events.on(ownerId, changed);
-    return () => { this.events.off(ownerId, changed); };
+    const notify = (_state: PreparationState, _view: unknown, historyOnly: boolean) => { if (!historyOnly) changed(); };
+    this.events.on(ownerId, notify);
+    return () => { this.events.off(ownerId, notify); };
   }
   firstFor(ownerId: string) {
     return this.serial(ownerId, async () => {
@@ -271,14 +286,14 @@ export class PreparationManager {
       await this.save(state);
     });
   }
-  private publish(state: PreparationState) {
+  private publish(state: PreparationState, historyOnly = false) {
     let shared: PreparationView | undefined;
     // Rebuild for each event, including identity/source availability and play state
     // changes that need not change the persisted revision. Revocation stays per listener.
     this.events.emit(state.ownerId, state, () => {
       if (!shared) { shared = this.view(state); freezeSnapshot(shared); }
       return shared;
-    });
+    }, historyOnly);
   }
   async read(credential: string): Promise<PreparationView> {
     const access = identity(credential); return this.serial(access.ownerId, async () => this.view(await this.authorize(access.ownerId, access.secretHash, true)));

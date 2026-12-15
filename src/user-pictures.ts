@@ -119,6 +119,10 @@ export class UserPictures {
   remove(id: string, expected?: string) {
     return this.change(id, expected, async () => { await this.files.remove(id); this.versions.delete(id); });
   }
+  async reset() {
+    await this.ready;
+    for (const id of await this.files.ids()) await this.remove(id);
+  }
   private change(id: string, expected: string | undefined, commit: () => Promise<void>) {
     return operation('user-picture', () => this.queue.run(async () => {
       await this.ready; idSchema.parse(id);

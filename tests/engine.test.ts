@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Engine } from '../src/engine.js';
+import { PlayHistory, recordingKey } from '../src/play-history.js';
 import type { PlaybackAdapter } from '../src/playback.js';
 import { FakePlayback } from './fixtures/fake-playback.js';
 import { newRoom, FileStore, type Store } from '../src/store.js';
@@ -26,6 +27,44 @@ async function fixture(catalogue?: CatalogueProvider) {
   return { engine, people, adapter, store, host, alex, sam, participant, display };
 }
 const status = (code: number) => (error: unknown) => error instanceof AppError && error.status === code;
+
+test('play history counts heard audio across seeks, waits for hidden endings and publishes visible tracks at halfway', async t => {
+  const f = await fixture(); t.after(() => f.adapter.close());
+  const history = new PlayHistory(await mkdtemp('/tmp/opencode/doom-room-history-'), () => {});
+  f.engine.attachHistory(history);
+  await f.engine.setAutoReveal(false, 0);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(Date, 'now', () => now);
+  const play = async (token: string) => {
+    const turn = f.host().turnId!;
+    await f.engine.play(token, turn, null, 'demo:aurora');
+    return { turn, id: f.host().hostPlayback!.id };
+  };
+  const progress = async (seconds: number) => { now += seconds * 1000; f.adapter.onProgress(); await f.engine.drain(); };
+  const key = recordingKey(f.adapter.catalogue[0]!)!;
+  const played = () => [...history.listeners(key, 3600, false)];
+  const alex = f.host().current!.id;
+  const first = await play(f.alex);
+  await progress(100); await f.engine.seek(f.alex, first.turn, first.id, 3500);
+  await progress(90); await f.engine.complete(first.id);
+  assert.deepEqual(played(), []);
+  const sam = f.host().current!.id;
+  const second = await play(f.sam);
+  await progress(900); await f.engine.seek(f.sam, second.turn, second.id, 10);
+  await progress(900); assert.deepEqual(played(), []);
+  await f.engine.advance(second.turn);
+  assert.deepEqual(played(), [sam]);
+  await f.engine.setSecretPlayback(false, 0);
+  const third = await play(f.alex);
+  await progress(1799);
+  await f.engine.control(f.alex, third.turn, third.id, 'pause');
+  await progress(2000); assert.deepEqual(played(), [sam]);
+  await f.engine.control(f.alex, third.turn, third.id, 'resume');
+  await progress(1); assert.deepEqual(played(), [sam, alex]);
+  assert.deepEqual([...history.listeners(key, 3602, true)], [sam, alex]);
+  assert.deepEqual([...history.listeners(key, 3650, true)], []);
+});
 
 test('role serializers conceal metadata until reveal, and never disclose it to other participants', async t => {
   const f = await fixture(); t.after(() => f.adapter.close());

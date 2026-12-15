@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.1.23] — 2026-12-15
+
+- Small initials beside songs in your playlist show who else has played them. Hidden songs count when revealed, or when they end or are skipped after at least half has played. Songs that start visible count at halfway. History survives restarts.
+- Start fresh with **Settings → Users → Reset room** in Home Assistant. After confirmation, Doom Room stops playback, signs everyone out and removes users, photos, playlists, uploads, history and the listening order. Music Assistant, Tailscale and other settings are kept.
+
 ## [2.1.22] — 2026-12-14
 
 - Fix repeated songs on albums such as Roxette’s *Tourism* when recording checks take longer than three seconds. The first track list stays usable while checks finish. If checks cannot finish, a notice explains why songs may appear more than once.

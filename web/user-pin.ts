@@ -6,6 +6,7 @@ import { avatar, updateAvatar } from './visuals';
 import { link } from './dom';
 import { UserPictureEditor } from './user-picture';
 import { watchUserDirectory } from './user-directory';
+import { inIngress } from './paths';
 
 /** A four-digit PIN field with its Show/Hide toggle inside the field. */
 export function pinInput(v: ViewNodes, id: string, label: string) {
@@ -125,6 +126,21 @@ export class UserSettingsPanel {
     const message = v.el('message', 'p', this.message, this.failed ? 'error' : 'success'); attr(message, 'role', this.failed ? 'alert' : 'status'); prop(message, 'hidden', !this.message);
     const empty = v.el('empty', 'div', undefined, 'settings-empty');
     children(empty, v.el('empty-title', 'h3', 'No users yet'), v.el('empty-hint', 'p', 'People create their own user with a name and PIN when they join.', 'muted'), v.get('join', () => link('Open Join room', '/join')));
-    children(this.element, heading, hint, message, count === 0 ? empty : list, refresh);
+    const danger = v.el('room-danger', 'div', undefined, 'settings-danger-zone');
+    const reset = v.el('room-reset', 'button', 'Reset room', 'danger');
+    prop(reset, 'type', 'button'); prop(reset, 'disabled', disabled || count === undefined);
+    reset.onclick = async () => {
+      if (disabled || !confirm('Reset the entire room?\n\nThis stops playback, signs everyone out and permanently deletes all users, PINs, pictures, playlists, uploads, playback history and the listening order.\n\nMusic Assistant, Tailscale and other settings will be kept. This cannot be undone.')) return;
+      this.busy = true; this.loadSequence++; this.failed = false; this.message = 'Resetting room…'; this.render();
+      try {
+        this.directory = await requestJson<UserDirectory>('/api/host/reset-room', { confirm: true }, 60_000);
+        this.selected = ''; this.editingPin = false; pin.input.value = ''; this.message = 'Room reset. Your settings were kept.';
+      } catch (error) {
+        this.failed = true; this.message = `Reset was not confirmed. ${error instanceof Error ? error.message : 'Refresh users and retry Reset room.'}`;
+        await this.load();
+      } finally { this.busy = false; this.render(); }
+    };
+    children(danger, v.el('room-help', 'p', 'Delete all users and their music, clear playback history and start a new listening order. Keep all settings.', 'muted'), reset);
+    children(this.element, heading, hint, message, count === 0 ? empty : list, refresh, inIngress() && danger);
   }
 }

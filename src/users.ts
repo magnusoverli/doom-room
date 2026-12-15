@@ -11,6 +11,7 @@ import { operation, remaining } from './operation.js';
 import { nativeWork } from './native-work.js';
 import { sameDisplayName } from './display-name.js';
 import type { UserPictures } from './user-pictures.js';
+import { PlayHistory, recordingKey } from './play-history.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -47,6 +48,7 @@ export class UserManager {
   private hashWaiters: (() => void)[] = [];
   private pending = new Set<Promise<unknown>>();
   private healthy = true;
+  private resetting = false;
   private pictures?: UserPictures;
   readonly ready: Promise<void>;
   constructor(private directory: string, private preparations: PreparationManager, private engine: Engine, private now = Date.now) {
@@ -55,6 +57,17 @@ export class UserManager {
     preparations.setCredentialPolicy((ownerId, hash) => this.listCredentialAllowed(ownerId, hash));
   }
   private async load() {
+    const history = new PlayHistory(this.directory, () => this.preparations.refreshHistory());
+    await history.load();
+    this.engine.attachHistory(history);
+    this.preparations.playedBy = (ownerId, selection) => {
+      const key = recordingKey(selection.metadata);
+      if (!key) return [];
+      const ids = history.listeners(key, selection.metadata.duration, selection.source === 'upload');
+      if (!ids.size) return [];
+      return this.state.users.filter(user => !user.deleting && user.ownerId !== ownerId && ids.has(user.id))
+        .map(({ id, nickname }) => ({ id, nickname }));
+    };
     try { this.state = await readPrivateJson(join(this.directory, 'users.json'), schema, maxUserBytes) ?? this.state; }
     catch { this.healthy = false; throw new AppError(503, 'User profiles could not be loaded. Nothing was reset.'); }
     // Only old room files can contain unlinked seats. No new ones can appear after startup.
@@ -101,6 +114,7 @@ export class UserManager {
   }
   private check() { if (!this.healthy) throw new AppError(503, 'User storage is unavailable. Restart after checking the data directory.'); }
   private work<T>(action: string, work: () => Promise<T>): Promise<T> {
+    if (this.resetting) return Promise.reject(new AppError(409, 'Room reset in progress. Try again shortly.'));
     const result = operation(action, work); this.pending.add(result);
     void result.then(() => this.pending.delete(result), () => this.pending.delete(result)); return result;
   }
@@ -112,6 +126,40 @@ export class UserManager {
   setPin(id: string, pin: string, token?: string) { return this.work('user-pin', () => this.setUserPin(id, pin, token)); }
   logout(token: string) { return this.work('user-logout', () => this.logoutUser(token)); }
   deleteUser(id: string, removeUploads: (ownerId: string) => Promise<void>) { return this.work('user-delete', () => this.deleteUserData(id, removeUploads)); }
+  async resetRoom(removeUploads: () => Promise<void>) {
+    if (this.resetting) throw new AppError(409, 'Room reset already in progress.');
+    this.resetting = true;
+    try {
+      await this.drain();
+      await this.queue.run(async () => {
+        this.check();
+        // Revoke every device durably before removing any private files. An
+        // interrupted cleanup can be retried using the same deleting records.
+        const state = structuredClone(this.state);
+        for (const user of state.users) {
+          user.deleting = true; user.sessions = []; user.pin = null; user.legacyListHashes = [];
+        }
+        await this.save(state);
+        this.engine.emit('change');
+        await this.engine.resetRoom();
+        await this.preparations.drain();
+        await removeUploads();
+        const owners = new Set(state.users.flatMap(user => user.ownerId ? [user.ownerId] : []));
+        for (const name of await listDirectory(join(this.directory, 'preparations'))) {
+          if (name.endsWith('.json') && uuid.safeParse(name.slice(0, -5)).success) owners.add(name.slice(0, -5));
+        }
+        for (const owner of owners) {
+          await this.preparations.notifyIdentity(owner);
+          await this.preparations.deleteOwner(owner);
+        }
+        const bindings = bindingDirectory(this.directory);
+        for (const name of await listDirectory(bindings)) if (/^[a-f0-9]{64}\.json$/.test(name)) await removePrivateFile(bindings, name);
+        await this.pictures?.reset();
+        await this.save({ schema: 1, users: [], deleted: [] });
+        this.engine.emit('change', 'identity');
+      });
+    } finally { this.resetting = false; }
+  }
   private async save(state: typeof this.state) {
     this.check();
     try { await writePrivateJson(this.directory, 'users.json', schema.parse(state), maxUserBytes); this.state = state; }

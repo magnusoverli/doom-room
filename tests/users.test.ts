@@ -11,6 +11,7 @@ import { FakePlayback } from './fixtures/fake-playback.js';
 import { PreparationFileStore, PreparationManager, type SavedSelection } from '../src/preparations.js';
 import { PreparationIdentity } from '../src/preparation-identity.js';
 import { AppError } from '../src/model.js';
+import { recordingKey } from '../src/play-history.js';
 
 const selection: SavedSelection = { source: 'demo', trackId: 'demo:aurora', metadata: {
   title: 'Private song', artist: 'Private artist', album: 'Private album', version: '', provider: 'demo', duration: 180,
@@ -38,6 +39,58 @@ async function legacyFixture(t: TestContext) {
   t.after(() => engine.adapter.close());
   return { directory, lists, engine, token, list, store };
 }
+
+test('only qualified plays reach other private playlists, including after restart, until room reset', async t => {
+  const f = await fixture(t);
+  const alex = await f.users.register('Alex', '1234'); const sam = await f.users.register('Sam', '1234');
+  const song = await f.engine.adapter.resolve('demo:aurora');
+  const saved = { ...selection, metadata: { ...selection.metadata, title: song.title, artist: song.artist, version: '2011 Remaster' } };
+  const add = async (person: typeof alex) => {
+    await f.engine.joinUser(person.user.id, person.token);
+    const list = await f.users.ensureList(person.token, '');
+    await f.lists.add(list.credential, { id: randomUUID(), revision: list.view.revision, issuedAt: Date.now() }, saved);
+    return list.credential;
+  };
+  const own = await add(alex); const other = await add(sam);
+  const markers = async (token: string, lists = f.lists) => (await lists.read(token)).upcoming[0]!.playedBy;
+  const turn = f.engine.listeningOrder().current!;
+  const turnId = f.engine.view({ kind: 'host' }).turnId!;
+  await f.engine.play(alex.token, turnId, null, song.id);
+  assert.equal(await markers(other), undefined);
+  let updates = 0;
+  const off = await f.lists.subscribe(other, view => { if (view?.upcoming[0]?.playedBy) updates++; });
+  await f.engine.reveal(alex.token, turnId, f.engine.view({ kind: 'host' }).hostPlayback!.id);
+  await f.lists.drain(); off();
+  assert.equal(updates, 1);
+  assert.equal(await markers(own), undefined);
+  assert.deepEqual(await markers(other), [turn]);
+  const engine = new Engine(new FileStore(f.directory), new FakePlayback(), 'http://localhost:3000');
+  await engine.init(); t.after(() => engine.adapter.close());
+  const lists = new PreparationManager(new PreparationFileStore(f.directory));
+  const users = new UserManager(f.directory, lists, engine); await users.ready;
+  assert.deepEqual(await markers(other, lists), [turn]);
+  await engine.setAutoReveal(false, 0);
+  await engine.play(alex.token, engine.view({ kind: 'host' }).turnId!, null, song.id);
+  await users.resetRoom(async () => {});
+  assert.equal(users.current(alex.token), undefined);
+  await assert.rejects(lists.read(other), status(401));
+  assert.deepEqual(engine.listeningOrder().rotation, []);
+  assert.equal(engine.playbackSettings().enabled, false);
+  assert.equal(engine.view({ kind: 'host' }).hostPlayback, null);
+  assert.deepEqual(JSON.parse(await readFile(join(f.directory, 'play-history.json'), 'utf8')), {});
+  assert.deepEqual(await readdir(join(f.directory, 'preparations')), []);
+});
+
+test('recording identity keeps distinct performances and covers apart', () => {
+  const song = { title: 'Song', artist: 'Artist', album: 'Studio' };
+  const key = recordingKey(song);
+  assert.ok(key);
+  assert.equal(recordingKey({ ...song, title: 'SONG - Remastered 2011', album: 'Compilation' }), key);
+  assert.notEqual(recordingKey({ ...song, artist: 'Other artist' }), key);
+  assert.notEqual(recordingKey({ ...song, version: 'Live' }), key);
+  assert.notEqual(recordingKey({ ...song, album: 'Live at the Hall' }), key);
+  assert.equal(recordingKey({ ...song, artist: '' }), undefined);
+});
 
 test('one permanent user has one private playlist and one seat across devices, tabs and restart', async t => {
   const f = await fixture(t); const first = await f.users.register('Alex', '0042');

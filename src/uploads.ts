@@ -185,6 +185,18 @@ export class UploadAssets {
     try { return await request; } finally { if (this.artworkRequests.get(key) === request) this.artworkRequests.delete(key); }
   }
   busy(assetId: string) { return [...this.leases].some(lease => lease.assetId === assetId); }
+  async reset() {
+    if (this.receiving.size || this.leases.size) throw new AppError(409, 'Audio files are still in use. Retry Reset room when transfers finish.');
+    await this.drain();
+    for (const directory of [this.directory, this.staging]) {
+      for (const name of await listDirectory(directory)) if (id.validate(name)) {
+        await this.serial(name, () => durability.run(async () => {
+          await rm(join(directory, name), { recursive: true, force: true });
+          await syncDirectory(directory);
+        }));
+      }
+    }
+  }
   async removeOwner(ownerId: string) {
     ownerId = id.parse(ownerId);
     if (this.receiving.has(ownerId)) throw new AppError(409, 'An upload is finishing. The user is signed out; retry Delete user when it finishes.');

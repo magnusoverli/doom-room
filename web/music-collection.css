@@ -6,6 +6,11 @@
      its boundary, including when an empty or short playlist cannot scroll. */
   #music-collection > .preparation-list,#music-collection .list-body { overscroll-behavior:auto; }
   #music-collection .saved-track .result-identity strong { font-size:1.25rem; line-height:1.25; }
+  .saved-title-line { display:flex; align-items:center; gap:6px; min-width:0; }
+  .saved-title-line strong { min-width:0; }
+  .saved-players { display:flex; flex:none; max-width:40%; overflow:hidden; pointer-events:none; opacity:.8; }
+  .saved-players .avatar { width:15px; height:15px; font-size:9px; }
+  .saved-players .avatar + .avatar { margin-left:-3px; }
   .preparation-list .list-title-short { display:none; }
   /* Long lists: rows out of view skip layout and painting until they come near it, which changes nothing on
      screen. The block sizes are each row's usual content height until the browser has drawn and remembered

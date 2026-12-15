@@ -4,7 +4,7 @@ import type { BackgroundSnapshot } from './background-settings.js';
 
 export const trackSchema = z.object({
   id: z.string(), title: z.string(), artist: z.string(), album: z.string(),
-  duration: z.number().nonnegative(), artwork: z.string().optional(), artistArtwork: z.string().optional(),
+  duration: z.number().nonnegative(), artwork: z.string().optional(), artistArtwork: z.string().optional(), upload: z.literal(true).optional(),
   // Private comparison hints: a verified saved image may keep its existing DOM
   // node even when playback uses a different authorized download URL.
   artworkIdentity: z.string().optional(), artistArtworkIdentity: z.string().optional(),

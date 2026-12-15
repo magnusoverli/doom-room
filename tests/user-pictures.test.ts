@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -112,8 +112,35 @@ async function appFixture(t: TestContext, inOrder = true, files = new MemoryPict
     method: 'POST', body: new Uint8Array(body), headers: { Origin: options.origin ?? origin, 'Content-Type': 'application/octet-stream',
       'X-Picture-Version': options.version ?? 'none', Cookie: `doom_room_participant=${options.token ?? people[1]!.token}` },
   });
-  return { origin, engine, app, people, pictures, files, post, upload };
+  return { origin, engine, app, people, pictures, files, post, upload, dataDir };
 }
+
+test('room reset requires trusted Ingress and confirmation, removes photos and revokes sessions', async t => {
+  const f = await appFixture(t);
+  const path = '/api/host/reset-room';
+  assert.equal(publicRoute('POST', path), false);
+  assert.equal((await f.upload(await raster())).status, 200);
+  for (const folder of ['uploads', 'upload-staging']) {
+    const asset = join(f.dataDir, folder, randomUUID());
+    await mkdir(asset, { recursive: true }); await writeFile(join(asset, 'audio'), 'test');
+  }
+  assert.equal((await f.post(path, { confirm: true })).status, 403);
+  const ingress = createServer(ingressListener(f.app, '127.0.0.1')); ingress.listen(0, '127.0.0.1'); await once(ingress, 'listening');
+  t.after(() => { ingress.closeAllConnections(); ingress.close(); });
+  const reset = (confirm: boolean) => fetch(`http://127.0.0.1:${(ingress.address() as AddressInfo).port}${path}`, {
+    method: 'POST', body: JSON.stringify({ confirm }), headers: {
+      Origin: 'https://ha.example', 'Content-Type': 'application/json', 'X-Ingress-Path': '/api/hassio_ingress/test',
+      'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'ha.example', 'X-Remote-User-Id': 'admin',
+    },
+  });
+  assert.equal((await reset(false)).status, 400);
+  assert.equal(f.files.data.size, 1);
+  assert.equal((await reset(true)).status, 200);
+  assert.equal(f.files.data.size, 0);
+  for (const folder of ['uploads', 'upload-staging']) assert.deepEqual(await readdir(join(f.dataDir, folder)), []);
+  assert.deepEqual(f.engine.listeningOrder().rotation, []);
+  assert.throws(() => f.engine.view({ kind: 'participant', credential: f.people[0]!.token }), rejects(401));
+});
 
 test('room and identity APIs are ready while optional picture indexing is still pending', async t => {
   const files = new MemoryPictures(); let release!: () => void;
