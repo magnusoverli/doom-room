@@ -46,6 +46,16 @@ test('a shared list is read; songs that cannot be read are counted, not fatal', 
   assert.throws(() => parseSharedList({ list: shared.list, songs: [] }), status(502));
 });
 
+test('optional recording hints are normalized; invalid hints do not discard a song', () => {
+  const id = 'AAAA1111-2222-4333-8444-555555555555';
+  const result = parseSharedList({ ...shared, songs: [{ ...song, isrc: 'usabc1234567', musicBrainzRecordingId: id },
+    { ...song, isrc: 'bad', musicBrainzRecordingId: 'bad' }, song] });
+  assert.equal(result.skipped, 0); assert.equal(result.songs[0]?.isrc, 'USABC1234567');
+  assert.equal(result.songs[0]?.musicBrainzRecordingId, id.toLowerCase());
+  assert.equal(result.songs[1]?.isrc, undefined); assert.equal(result.songs[1]?.musicBrainzRecordingId, undefined);
+  assert.deepEqual(result.songs[2], song);
+});
+
 test('a working link returns the list over a checked address', async () => {
   const f = fixture(() => response(200, JSON.stringify(shared)), [{ address: '10.0.0.8', family: 4 }, { address: '93.184.216.34', family: 4 }]);
   const read = await fetchSharedList(sharedListLink(`https://sushe.example/lr/${token}`), f.options);

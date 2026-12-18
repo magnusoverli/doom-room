@@ -21,8 +21,8 @@ import { startMusicAssistantFixture } from './fixtures/music-assistant.js';
 import type { UploadAssets, UploadSelection } from '../src/uploads.js';
 import type { MusicAssistantApi } from '../src/music-assistant.js';
 
-async function fixture(t: TestContext) {
-  const remote = await startMusicAssistantFixture(); const target = remote.enableTransfers();
+async function fixture(t: TestContext, schema: 65 | 133 = 65) {
+  const remote = await startMusicAssistantFixture(0, schema); const target = remote.enableTransfers();
   let integrationState: IntegrationState = { schema: 1, revision: 0, musicAssistant: null };
   const integrationStore: IntegrationStore = { async load() { return structuredClone(integrationState); }, async save(next) { integrationState = structuredClone(next); } };
   let roomState: Room = newRoom();
@@ -54,8 +54,8 @@ test('handoff policy requires the fixed stable MA release and a supported playba
   assert.equal(supportsQueueTransfer(66, '2.10.9'), false);
 });
 
-test('native handoff preserves the song, position, turn, reveal and selection lease with one audio write', async t => {
-  const f = await fixture(t); const id = f.participant().ownPlayback!.id; const turn = f.host().turnId;
+for (const schema of [65, 133] as const) test(`schema ${schema}: native handoff preserves the song, position, turn, reveal and selection lease with one audio write`, async t => {
+  const f = await fixture(t, schema); const id = f.participant().ownPlayback!.id; const turn = f.host().turnId;
   const catalogue = f.manager.catalogueRevision; const binding = f.manager.sourceBindingId;
   await f.engine.reveal(f.alex, turn!, id);
   let released = 0;
@@ -123,6 +123,23 @@ test('handoff can target a whole group and subsequent controls stay on that grou
   const id = f.participant().ownPlayback!.id; await f.move('sync:group');
   assert.equal(group.queue.state, 'playing'); assert.equal(f.manager.view().destination?.id, 'sync:group');
   await f.engine.stopForHost(f.host().turnId!, id); assert.equal(group.queue.state, 'idle');
+});
+
+test('schema 133: offer a multi-channel speaker, exclude control-only devices and transfer paused without starting audio', async t => {
+  const f = await fixture(t, 133);
+  const target = f.remote.addTransferSpeaker('pl123456789abc', 'Stereo', 'multi_channel');
+  f.remote.addTransferSpeaker('remote', 'Remote', 'controller');
+  f.remote.addTransferSpeaker('lights', 'Lights', 'light');
+  const view = await f.manager.check(f.manager.view().revision);
+  assert.ok(view.report?.players.some(p => p.id === target.player.player_id));
+  assert.ok(!view.report?.players.some(p => ['remote', 'lights'].includes(p.id)));
+  const id = f.participant().ownPlayback!.id;
+  await f.engine.control(f.alex, f.host().turnId!, id, 'pause');
+  f.remote.calls.length = 0;
+  await assert.rejects(f.move('remote'), /unavailable/);
+  await f.move(target.player.player_id);
+  assert.deepEqual(f.writes().map(c => [c.command, c.args.auto_play]), [['player_queues/transfer', false]]);
+  assert.equal(target.queue.state, 'idle'); assert.equal(f.participant().ownPlayback!.status, 'paused');
 });
 
 test('the same song can move again, using the currently owned source rather than the original speaker', async t => {

@@ -55,7 +55,7 @@ On mobile, the compact listening order starts with the current participant. Card
 On **Host desk**, click or tap a participant’s card, or focus it and press **Enter**. These actions leave the saved order intact:
 
 - **Give turn** stops the current song and jumps directly to the selected participant. They choose when to play. In A → B → C → D, giving C the turn makes D next.
-- **Pause turns** skips that person until you resume them. Their card stays in place with a pause symbol, and they can still prepare music. If it’s their turn, their song stops and the turn passes to the next available person. If their upcoming song was already buffered, you may hear it briefly before Doom Room stops it. It stays in their playlist.
+- **Pause turns** skips that person until you resume them. Their card stays in place with a pause symbol, and they can still prepare music. If it’s their turn, their song stops and the turn passes to the next available person. If the speaker has already locked in their upcoming song, you may hear it briefly before Doom Room stops it. It stays in their playlist.
 - **Resume turns** brings them back at their saved position without interrupting anyone. If everyone is paused, the first person resumed or newly joined gets the turn. Pauses survive restarts.
 
 On **Host desk**, drag any participant card into a new position. Neighbouring cards slide aside to preview the new order; dropping saves it. Drag near either edge of the list to scroll through longer orders. On a touch screen, press and hold a card to pick it up; an ordinary swipe scrolls the order. With a keyboard, focus a card and press **Space**, use the arrow keys to choose its position, then **Enter** or **Space** to drop; **Escape** cancels. Reordering does not replace the current listener or interrupt their song. Advancing a turn stops only playback still owned by this app, then gives the next person control. To delete a user, open **Settings → Users → Manage → Delete user**; this also removes their place in the order. Names and turn order are public; private song lists are not.
@@ -96,7 +96,9 @@ Tap **›** to open an artist or album. Use **‹** or Back to return to your pr
 
 **Done** or Back from the artist results closes search and returns to the playlist showing the songs you added. The next search opens empty.
 
-Artist search shows up to 30 matches. Longer album and track lists show the first 50 rows immediately and reveal more as you scroll. **Show more** also opens the next batch. The count and **Add album** apply to the full list.
+Artist search shows up to 30 matches. Longer album and track lists show the first 50 rows immediately and reveal more as you scroll. **Show more** reveals another batch of loaded rows. **Add album** applies to the full track list.
+
+Use **Filter loaded releases** to find an album by name, edition or year. Sort by title or year. Counts and filters cover the releases loaded so far. With MA 2.11, choose **Load older releases** to get the next page from Deezer. For artists in the MA library, **Explore MusicBrainz discography** can add releases missing from your services’ listings. Open a release marked **Check availability** to see whether a connected service has it. If the list expires, reopen the artist.
 
 When several music services have the same album, you can play or add individual songs as soon as the first track list appears. Doom Room checks the other services in the background. **Add album** becomes available when those checks finish. If a service could not be reached, a notice tells you the list may be incomplete.
 
@@ -142,7 +144,7 @@ Choose one option under **Settings → Playback → When a song ends**:
 
 Automatic playback works as if the participant chose **Play your next pick**: the track moves to **Previously played**, starts hidden if Secret playback is enabled, and follows the usual reveal settings. Played tracks do not loop. Existing automatic-play preferences carry over: on becomes **Play the next participant’s song**, and off becomes **Pass turn and wait**.
 
-In either automatic mode, Doom Room can send one upcoming catalogue song to Music Assistant while the current song plays. Anyone with independent Music Assistant queue access may see it. Your playlist stays editable. **Once the speaker has buffered that song, it may play even if you change the playlist, listening order or setting.** Switching to **Pass turn and wait** then takes effect after that song. **Stop song** stops playback immediately.
+In either automatic mode, Doom Room can send one upcoming catalogue song to Music Assistant while the current song plays. Anyone with independent Music Assistant queue access may see it. Your playlist stays editable. MA 2.11 lets some speakers replace a song even after buffering it. **Once the speaker locks in that song, it may play even if you change the playlist, listening order or setting.** Switching to **Pass turn and wait** then takes effect after that song. **Stop song** stops playback immediately.
 
 An empty playlist, a pending review, an unavailable source or a speaker that isn’t ready prevents a new automatic start. Automatic playback does not skip an unavailable first song. **Stop song**, **Finish turn**, **Skip turn** and **Pass turn** never start the next song. Adding a song to an empty playlist while waiting does not start it automatically.
 

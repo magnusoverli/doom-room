@@ -27,7 +27,7 @@ Use it for music discovery, listening clubs, or themed track-sharing. The app ma
 
 - **Home Assistant OS**, with Home Assistant **2026.10.0 or later** and the app store.
 - An **amd64** or **aarch64** system.
-- **Music Assistant**, with a configured music source and speaker or group. Playback supports **API schema 65**; Settings reports compatibility with the connected server.
+- **Music Assistant**, with a configured music source and speaker or group. Playback supports **API schemas 65 and 133** (including MA 2.11.0). Settings reports compatibility with the connected server.
 - A trusted local network for HA and the playback speaker. Guests can use that network or join through optional [online invitations](docs/online-invitations.md) using Tailscale Funnel.
 
 **Home Assistant is the only supported deployment.** See [Music Assistant compatibility](docs/music-assistant.md) for player and provider limitations.
@@ -54,7 +54,7 @@ The host opens **Host desk** to share invitations and arrange the listening orde
 
 There is one persistent room, not separate events or temporary sessions. People, saved lists, and settings survive app restarts; playback and reveal reset. Joining, restarting, **Finish turn** and **Skip turn** never start the next track. **Settings → Playback → When a song ends** lets you pass the turn and wait (the default), play the next participant’s first upcoming song, or continue the current participant’s playlist. Continuing a playlist keeps their turn and waits if the list is empty or the next song cannot play. Finding and playing music needs Music Assistant; until it is connected, search says so.
 
-Pressing Play replaces the selected speaker or group’s queue and may interrupt other audio. With automatic play enabled, Doom Room can queue one upcoming catalogue song at a time. Once the speaker has buffered it, playlist and mode changes apply after that song.
+Pressing Play replaces the selected speaker or group’s queue and may interrupt other audio. With automatic play enabled, Doom Room can queue one upcoming catalogue song at a time. MA 2.11 lets some speakers replace a buffered song. Once the speaker locks it, playlist and mode changes apply after that song.
 
 ## Access and privacy
 

@@ -309,7 +309,7 @@ export function createApp(engine: Engine, config: Config, webDirectory = resolve
   app.post('/api/participant/finish', jsonBody(z.strictObject({ turnId: turn }), async (input, req, res) => {
     await engine.advance(input.turnId, participantCredential(req)); res.json(engine.view(participant(req)));
   }));
-  app.post('/api/participant/browse', jsonBody(z.strictObject({ kind: z.enum(['artists', 'albums', 'tracks']), value: z.string().trim().min(1).max(1000) }), async (input, req, res) => {
+  app.post('/api/participant/browse', jsonBody(z.strictObject({ kind: z.enum(['artists', 'albums', 'tracks', 'more-releases', 'discography']), value: z.string().trim().min(1).max(1000) }), async (input, req, res) => {
     await catalogueRead(req, 'browse', async () => {
       const progressive = input.kind === 'tracks' && req.get('Accept') === 'application/x-ndjson';
       let stream: ReturnType<typeof startCatalogueStream> | undefined;

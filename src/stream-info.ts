@@ -24,7 +24,7 @@ export function sourceStreamInfo(stream: { provider: string; item_id: string; au
   return Object.keys(info).length ? info : undefined;
 }
 
-// MA AudioFormat (schema 65): bit_rate is kbps, sample_rate is Hz.
+// MA AudioFormat: bit_rate is kbps, sample_rate is Hz.
 // Fixed codec labels allow technical data before reveal without exposing free-form metadata.
 const formats = {
   flac: 'FLAC', mp3: 'MP3', aac: 'AAC', alac: 'ALAC', opus: 'Opus', vorbis: 'Vorbis',

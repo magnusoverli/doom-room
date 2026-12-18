@@ -58,6 +58,22 @@ test('the best match needs the same title and artist, and a similar length', () 
   assert.equal(bestMatch(song({ artist: 'X' }), [track({ artist: 'X' })])?.artist, 'X');
 });
 
+test('verified external IDs avoid searches, with fallback for a different edition, outage or missing match', async () => {
+  const calls: string[] = []; const original = track(); const fromSearch = track();
+  const hint = song({ isrc: 'USABC1234567' });
+  const finder: SongFinder = {
+    async externalTrack(type, id) { calls.push(`${type}:${id}`); return original; },
+    async search() { calls.push('search'); return [fromSearch]; }, async serviceAlbumTracks() { return []; },
+  };
+  assert.equal(await findSong(finder, hint), original);
+  assert.deepEqual(calls, ['isrc:USABC1234567']);
+  for (const result of [undefined, track({ version: 'Live' }), track({ album: 'Compilation' }), track({ duration: 250 })]) {
+    assert.equal(await findSong({ ...finder, async externalTrack() { return result; } }, hint), fromSearch);
+  }
+  assert.equal(await findSong({ ...finder, async externalTrack() { throw new Error(); } }, hint), fromSearch);
+  assert.equal(await findSong({ ...finder, acceptsIds: () => false }, hint), undefined);
+});
+
 test('a song is found on its linked album first, then by searching', async () => {
   const calls: string[] = [];
   const onAlbum = track({ title: 'Sea Of Love' });

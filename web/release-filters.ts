@@ -1,5 +1,17 @@
 import type { CatalogueAlbum } from '../src/model';
 
+export type ReleaseSort = 'newest' | 'oldest' | 'title';
+const fold = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+const titles = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+/** The server supplies newest first. Sort copies so Back and the other categories retain their order. */
+export function visibleReleases(items: CatalogueAlbum[], query: string, sort: ReleaseSort) {
+  const term = fold(query.trim());
+  const matches = term ? items.filter(item => fold(`${item.name} ${item.version} ${item.year ?? ''}`).includes(term)) : items;
+  if (sort === 'title') return [...matches].sort((a, b) => titles.compare(a.name, b.name));
+  if (sort === 'oldest') return [...matches].sort((a, b) => (a.year || Infinity) - (b.year || Infinity));
+  return matches;
+}
+
 const labels = {
   album: 'Albums', edition: 'Special editions', single: 'Singles', ep: 'EPs',
   live: 'Live albums', compilation: 'Compilations', soundtrack: 'Soundtracks', unknown: 'Unclassified',

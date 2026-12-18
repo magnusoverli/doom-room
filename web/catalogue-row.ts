@@ -43,13 +43,15 @@ export class CatalogueRow {
       ? [album.year, format, album.version].filter(Boolean).join(' · ')
       : [track.version, length(track.duration)].filter(Boolean).join(' · '), 'muted result-meta'));
     if (kind === 'track' && !track.available) content.push(v.el('unavailable', 'p', 'Currently unavailable', 'muted small'));
+    if (kind === 'album' && album.checkAvailability) content.push(v.el('check', 'p', 'MusicBrainz · Open to check availability', 'muted small'));
     children(copy, ...content);
     const art = v.get('art', () => new ArtworkView(kind === 'artist' ? 'Artist image' : 'Album artwork', kind === 'artist' ? 'result-artwork artist-portrait' : 'result-artwork'));
     const number = v.el('number', 'span', options.position ? String(options.position) : '', 'result-number'); attr(number, 'aria-hidden', 'true');
     children(info, kind === 'track' && number, art.update(shown.artwork), copy);
     if (kind !== 'track') {
       attr(row, 'role', 'button'); prop(row, 'tabIndex', 0);
-      attr(row, 'aria-label', kind === 'artist' ? `View albums by ${album.name}` : `View tracks on ${album.name}`);
+      attr(row, 'aria-label', kind === 'artist' ? `View albums by ${album.name}` : album.checkAvailability
+        ? `Check availability of ${album.name} from MusicBrainz` : `View tracks on ${album.name}`);
       attr(row, 'aria-disabled', String(!options.online));
       row.onclick = () => { if (options.online) options.browse(shown as CatalogueAlbum); };
       row.onkeydown = event => {

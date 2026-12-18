@@ -156,6 +156,37 @@ test('mDNS suggestions cannot receive saved tokens, and automatic relocation wai
   f.own(false); await eventually(() => f.manager.view().url === f.current());
 });
 
+test('discovery and settings follow schema upgrades and downgrades without losing the room or issuing audio commands', async t => {
+  const remote = await startMusicAssistantFixture(); t.after(remote.close);
+  const manager = new IntegrationManager(new IntegrationFileStore(await directory(t))); t.after(() => manager.close()); await manager.init();
+  manager.attachPlayback({ ownsPlayback: false, issue: '', configurationChanged() {}, async recover() {} });
+  await manager.save(remote.origin, 'fixture-token', 0); await manager.selectDestination('sonos:room', 1);
+  const original = manager.view(); const binding = manager.sourceBindingId;
+  const [track] = await findCatalogueTrack(manager, 'private');
+  const saved = await manager.captureSaved(track!.id, 'private');
+  for (const schema of [65, 133, 132, 134, 133, 65]) {
+    remote.info.schema_version = schema;
+    remote.info.server_version = schema === 65 ? '2.10.16' : '2.11.0';
+    const supported = schema === 65 || schema === 133;
+    const [server] = await discoverServers([remote.origin]);
+    assert.equal(server?.playbackCompatible, supported);
+    const view = await manager.check(original.revision);
+    assert.deepEqual(view.compatibility?.verifiedSchemas, [65, 133]);
+    assert.equal(view.compatibility?.supported, supported);
+    assert.equal(view.playbackAvailable, supported);
+    assert.deepEqual(view.destination, original.destination);
+    assert.equal(manager.sourceBindingId, binding);
+    if (supported) {
+      assert.equal(manager.browserSpeakerConnection().serverId, remote.info.server_id);
+      assert.equal((await manager.resolveSaved(saved, 'private', 'saved')).uri, remote.track.uri);
+    } else {
+      assert.throws(() => manager.browserSpeakerConnection(), /schema 65 or 133/);
+      assert.ok((await findCatalogueTrack(manager, 'private')).length);
+    }
+  }
+  assert.ok(!remote.calls.some(c => /play_media|cmd\/|transfer|stop/.test(c.command)));
+});
+
 test('unsupported playback schema is independent of healthy speaker/queue checks and never authorizes playback', async t => {
   const remote = await startMusicAssistantFixture(); t.after(remote.close);
   const manager = new IntegrationManager(new IntegrationFileStore(await directory(t))); t.after(() => manager.close()); await manager.init();

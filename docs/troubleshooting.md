@@ -22,7 +22,9 @@ Check Music Assistant itself is running and reachable. Use **Reconnect Music Ass
 
 Check the speaker in Music Assistant, then use **Refresh speakers**. Only available speakers are selectable; a remembered but unavailable speaker is not shown as ready. The music connection and speaker have independent status.
 
-If Settings reports an unsupported API, note the installed MA version/schema and check for an app update. Playback requires schema 65. Reconnecting a token or choosing a different speaker cannot fix an API-version mismatch.
+If Settings reports an unsupported API, note the installed MA version/schema and check for an app update. Playback requires schema 65 or 133. Reconnecting a token or choosing a different speaker cannot fix an API-version mismatch.
+
+If MA 2.11 connects but tracks are missing or playback is denied, check the account used to connect Doom Room. Share the relevant music sources with it and give it access to the speaker. MA guest accounts cannot control players or queues. Use **Reconnect Music Assistant** with a non-guest account on the same server to keep your speaker choice and saved lists.
 
 ## An uploaded file is saved but will not play
 

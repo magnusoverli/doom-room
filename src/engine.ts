@@ -7,6 +7,7 @@ import type { SavedSelection } from './preparations.js';
 import { SerialQueue } from './serial.js';
 import { background, operation, playbackResolution, remaining, stage } from './operation.js';
 import { artworkPath, artworkReference } from './catalogue-references.js';
+import type { BrowseKind } from './model.js';
 import { ListeningTime, type PlayHistory } from './play-history.js';
 
 const defaultAutoReveal = { enabled: true, revision: 0 };
@@ -606,7 +607,7 @@ export class Engine extends EventEmitter {
     });
   }
   /** The only way to find music: artists matching a search, an artist's albums, then an album's tracks. */
-  async browse(credential: string, kind: 'artists' | 'albums' | 'tracks', value: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
+  async browse(credential: string, kind: BrowseKind, value: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
     if (!this.storageHealthy) throw new AppError(503, 'Room storage is unavailable.');
     const context = this.catalogueContext(credential);
     const catalogue = this.catalogueState;

@@ -24,8 +24,8 @@ import { startMusicAssistantFixture } from './fixtures/music-assistant.js';
 const prefix = '/api/participant/preparations';
 const operation = (revision: number) => ({ id: randomUUID(), revision, issuedAt: Date.now() });
 const cookie = (response: Response) => response.headers.get('set-cookie')!.split(';')[0]!;
-async function fixture(t: TestContext) {
-  const remote = await startMusicAssistantFixture(); const dir = await mkdtemp('/tmp/opencode/doom-room-preparation-http-');
+async function fixture(t: TestContext, schema: 65 | 133 = 65) {
+  const remote = await startMusicAssistantFixture(0, schema); const dir = await mkdtemp('/tmp/opencode/doom-room-preparation-http-');
   const server = createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const origin = `http://127.0.0.1:${port}`;
   const config = { port, listenHost: '127.0.0.1', guestUrl: origin, dataDir: dir };
@@ -80,6 +80,57 @@ async function fixture(t: TestContext) {
   return { remote, dir, origin, first, second, request, json, add, openStream, get running() { return running; },
     async restart() { running.http.close(); running.adapter.close(); server.removeListener('request', running.http.app); running = await boot(); } };
 }
+
+for (const schema of [65, 133] as const) test(`schema ${schema}: source recovery is private, verified again on confirmation and replay-safe`, async t => {
+  const f = await fixture(t, schema); const alternative = f.remote.offerAlternative();
+  const { entryId, view, body } = await f.add();
+  assert.equal(view.upcoming[0]?.canFindSource, true);
+  f.remote.track.provider_mappings[0]!.available = false;
+  const find = prefix + '/find-source'; const use = prefix + '/use-source';
+  assert.equal((await f.request(find, { entryId }, f.second.credentials)).status, 404);
+  assert.equal((await f.request(find, { entryId, isrc: 'USABC1234567' }, f.first.credentials)).status, 400);
+  const candidate = await f.json<{ trackId: string; provider: string }>(find, { entryId }, f.first.credentials);
+  assert.equal(candidate.provider, 'tidal'); assert.doesNotMatch(JSON.stringify(candidate), /private|USABC|tidal:/);
+  const op = { entryId, trackId: candidate.trackId, operation: operation(view.revision) };
+  assert.equal((await f.request(use, { ...op, trackId: body.trackId }, f.first.credentials)).status, 409);
+  assert.equal((await f.request(use, op, `${f.second.membership}; ${f.first.privateCookie}`)).status, 409);
+  alternative.version = 'Live';
+  assert.equal((await f.request(use, op, f.first.credentials)).status, 422);
+  assert.deepEqual((await f.json<PreparationView>(prefix + '/state', undefined, f.first.credentials)).upcoming, view.upcoming);
+  alternative.version = f.remote.track.version;
+  alternative.provider_mappings[0]!.available = false;
+  assert.equal((await f.request(use, op, f.first.credentials)).status, 422);
+  alternative.provider_mappings[0]!.available = true;
+  const result = await f.json<PreparationResult>(use, op, f.first.credentials);
+  assert.equal(result.entryId, entryId); assert.equal(result.view.upcoming[0]!.provider, 'tidal');
+  assert.equal(result.view.upcoming[0]!.addedAt, view.upcoming[0]!.addedAt);
+  assert.equal(result.view.upcoming.length, 1);
+  const replay = await f.json<PreparationResult>(use, op, f.first.credentials);
+  assert.equal(replay.replayed, true);
+  assert.equal((await f.request(use, { ...op, operation: operation(result.view.revision) }, f.first.credentials)).status, 409);
+  await f.restart();
+  const state = await f.running.preparationStore.load(view.ownerId);
+  const saved = state!.entries[0]!.selection; assert.equal(saved.source, 'music-assistant');
+  assert.equal(saved.recording.equivalents?.[0]?.uri, f.remote.track.uri);
+  assert.equal((await f.running.integrations.resolveSaved(saved, 'owner', 'saved')).uri, alternative.uri);
+  assert.ok(!f.remote.calls.some(call => /play_media|cmd\/|transfer|stop/.test(call.command)));
+});
+
+test('import lookup uses the recording ID, isolates conflicting cache keys and skips known conflicts during fallback', async t => {
+  const f = await fixture(t, 133);
+  const other = f.remote.offerAlternative(); other.version = f.remote.track.version = '';
+  const song: SharedSong = { rank: 1, title: other.name, artist: other.artists[0]!.name, album: other.album.name,
+    trackNumber: 1, duration: other.duration, albumLinks: [], isrc: 'USABC1234567' };
+  const manager = f.running.integrations;
+  const selection = await manager.importSong(song);
+  assert.equal(selection?.metadata.provider, 'tidal');
+  assert.deepEqual(await manager.importSong(song), selection);
+  assert.equal(f.remote.calls.filter(c => c.command === 'music/tracks/get_by_external_id').length, 1);
+  assert.ok(!f.remote.calls.some(c => c.command === 'music/search'));
+  assert.equal(await manager.importSong({ ...song, isrc: 'USABC1234568' }), undefined);
+  assert.ok(f.remote.calls.some(c => c.command === 'music/search'));
+  assert.equal((await manager.importSong({ ...song, isrc: undefined }))?.metadata.provider, 'spotify');
+});
 
 test('a compressed album streams a usable first source before the other answers, then upgrades the same row', { timeout: 10_000 }, async t => {
   const f = await fixture(t);

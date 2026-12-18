@@ -144,6 +144,20 @@ test('album loading can be retried without reopening the replacement dialog', as
   assert.equal(f.root.querySelector('h3')!.textContent, 'Album · Artist');
 });
 
+test('a failed album still offers explicit recording lookup and requires confirmation before editing', async t => {
+  const f = fixture(t);
+  globalThis.fetch = async path => String(path).endsWith('/find-source')
+    ? Response.json({ trackId: 'sealed-source', provider: 'tidal' })
+    : Response.json({ error: 'Unavailable album' }, { status: 502 });
+  f.dialog.open({ ...f.entry, source: 'music-assistant', canFindSource: true }); await tick();
+  f.root.querySelector('.find-source')!.click(); await tick();
+  assert.deepEqual(f.edits, []);
+  const confirm = f.root.querySelector('.list-dialog-actions')!.childNodes.at(-1)!;
+  assert.equal(confirm.textContent, 'Use this source'); confirm.click(); await tick();
+  assert.deepEqual(f.edits, [{ path: 'use-source', payload: { entryId: f.entry.id, trackId: 'sealed-source' } }]);
+  assert.equal(f.root.open, false);
+});
+
 test('closing a replacement dialog aborts album reads and late replies cannot remount it', async t => {
   const f = fixture(t); const response = responseGate(); let signal: AbortSignal | undefined;
   globalThis.fetch = async (_path, options) => { signal = options?.signal ?? undefined; return response.promise; };

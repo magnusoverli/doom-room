@@ -2,7 +2,7 @@
 
 Doom Room lets people prepare private track selections, take turns playing through Music Assistant, and reveal track details on a shared display.
 
-It is distributed and supported as a **Home Assistant app**. Use Home Assistant OS with Core **2026.10.0 or later**, Supervisor, and an **amd64** or **aarch64** system. Music Assistant must be reachable from the app and have a working login, music source, and speaker/group. Playback supports **MA API schema 65**.
+It is distributed and supported as a **Home Assistant app**. Use Home Assistant OS with Core **2026.10.0 or later**, Supervisor, and an **amd64** or **aarch64** system. Music Assistant must be reachable from the app and have a working login, music source, and speaker/group. Playback supports **MA API schemas 65 and 133**.
 
 ## Install
 
@@ -20,7 +20,7 @@ It is distributed and supported as a **Home Assistant app**. Use Home Assistant 
 ## Connect Music Assistant
 
 1. Open **Settings** and select a detected server. Use **Find Music Assistant** to search again. If needed, enter the server’s direct API address, normally `http://<ma-host>:8095`, rather than its Home Assistant dashboard/Ingress URL.
-2. Choose **Connect Music Assistant**, complete sign-in in the new tab, and return to Settings.
+2. Choose **Connect Music Assistant**, sign in with a non-guest Music Assistant account in the new tab, and return to Settings. The account needs access to the music sources, speakers and queues you want to use.
 3. Choose an available **Speaker or group**. Selection is checked and saved immediately.
 4. Under **Access & network**, check **Guest access** for local joining, or enable **Online invitations** and follow the Tailscale sign-in/approval prompts. Open the host desk’s join/display links from a guest device.
 

@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { z } from 'zod';
 import { lanWebSocket } from './lan-network.js';
-import { supportsPlaybackSchema } from './music-assistant-policy.js';
+import { includeInSpeakerList, supportsPlaybackSchema } from './music-assistant-policy.js';
 
 export type PlaybackEvent = { connected: boolean; objectId?: string; kind?: string; available?: boolean; name?: string };
 const info = z.object({ schema_version: z.number().int().refine(supportsPlaybackSchema) });
 const event = z.object({ event: z.enum(['queue_updated', 'queue_items_updated', 'queue_time_updated', 'player_added', 'player_updated', 'player_removed', 'queue_added']), object_id: z.string().min(1).max(500),
-  data: z.object({ available: z.boolean().optional(), name: z.string().max(200).optional() }).nullish().catch(undefined) });
+  data: z.object({ available: z.boolean().optional(), name: z.string().max(200).optional(), type: z.string().optional() }).nullish().catch(undefined) });
 
 /** Authenticated event hints only. State is reconciled over HTTP; audio writes are never replayed. */
 export class MusicAssistantEvents {
@@ -48,15 +48,15 @@ export class MusicAssistantEvents {
       if (generation !== this.generation || this.closed || !this.listeners.size) { socket.on('error', () => {}); socket.terminate(); return; }
       this.socket = socket;
       const current = () => generation === this.generation && this.socket === socket && !this.closed;
-      const authId = randomUUID(); let authenticating = false; let alive = true;
+      const authId = randomUUID(); let schema: number | undefined; let alive = true;
       this.handshake = setTimeout(() => socket.terminate(), 8000); this.handshake.unref();
       socket.on('message', (data, binary) => {
         if (!current()) return;
         try {
           if (binary) throw new Error();
           const message: unknown = JSON.parse(data.toString());
-          if (!this.connected && !authenticating) {
-            info.parse(message); authenticating = true;
+          if (schema === undefined) {
+            schema = info.parse(message).schema_version;
             socket.send(JSON.stringify({ message_id: authId, command: 'auth', args: { token: this.token } })); return;
           }
           if (!this.connected) {
@@ -69,7 +69,12 @@ export class MusicAssistantEvents {
             }, 20_000); this.heartbeat.unref(); return;
           }
           const hint = event.safeParse(message);
-          if (hint.success) this.notify({ connected: true, objectId: hint.data.object_id, kind: hint.data.event, available: hint.data.data?.available, name: hint.data.data?.name });
+          if (!hint.success) return;
+          const { event: kind, object_id: objectId, data: details } = hint.data;
+          // Excluded devices never appear in inventory. Their updates would
+          // otherwise look like new speakers and repeatedly trigger full scans.
+          if (kind === 'player_updated' && !includeInSpeakerList(schema, details?.type)) return;
+          this.notify({ connected: true, objectId, kind, available: details?.available, name: details?.name });
         } catch { socket.terminate(); }
       });
       socket.on('pong', () => { alive = true; });

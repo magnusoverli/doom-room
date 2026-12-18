@@ -71,7 +71,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
     if (authResult === 'connected') notice = 'Music Assistant connected. Open Playback to choose a speaker.';
     else if (authResult === 'cancelled') notice = signInNotices.cancelled;
     else if (authResult === 'expired') notice = signInNotices.expired;
-    else error = 'Music Assistant sign-in could not finish. It may have expired, settings changed, or this browser blocked the return. Try Connect again or use advanced token setup.';
+    else error = 'Music Assistant sign-in could not finish. Use a non-guest Music Assistant account. If sign-in expired or the browser blocked the return, try Connect again or use advanced token setup.';
   }
   const addresses = new AddressingPanel(() => render(), revision => {
     if (settings && revision >= settings.revision && settings.tokenConfigured === addresses.view?.configured) settings = { ...settings, revision };
@@ -276,6 +276,7 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
       const summary = v.el('help-summary', 'summary', 'Setup help'); prop(summary, 'id', 'settings-help-toggle');
       help.ontoggle = () => { if (help.isConnected) helpExpanded = help.open; };
       children(help, summary, v.el('help-address', 'p', 'Use the direct Music Assistant API address, not a Home Assistant dashboard link.', 'muted small'),
+        v.el('help-account', 'p', 'Use a Music Assistant account with access to your music sources and permission to control speakers and queues. Music Assistant 2.11 guest accounts cannot control playback.', 'muted small'),
         v.el('help-token', 'p', 'Tokens are stored on the server, not in your browser. Connecting does not start audio.', 'muted small'));
       connectionNodes.push(help);
     }

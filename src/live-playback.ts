@@ -21,7 +21,7 @@ type Ownership = Selection & { appId: string; api: PlaybackApi; destination: str
   index: number; next?: Staged; removedItemId?: string;
   idleSince?: number; position?: { elapsed: number; duration: number; at: number }; streamInfo?: StreamInfo };
 
-// MA schema 65 settles a naturally finished queue after a five-second idle debounce.
+// Both supported MA schemas normally settle a finished queue after five seconds idle.
 const completionConfirmationMs = 10_000;
 
 /** Single-destination controller. Never sends a stop to a queue it does not own. */
@@ -344,8 +344,11 @@ export class ManagedPlayback implements PlaybackAdapter, PlaybackController {
       await this.command('unstage', async api => {
         if (!valid() || !own.next || !api.deleteTrack) return;
         const q = await api.queue(own.destination);
+        // MA 2.11 can replace a buffered item until the player locks it. Older
+        // servers only report the buffer. Always verify the edit before appending.
+        const locked = q.last_locked_index ?? q.index_in_buffer ?? own.index;
         if (!valid() || !this.isOwned(q, own) || !this.safeQueue(q) || q.ended ||
-            q.state === 'idle' || (q.index_in_buffer ?? own.index) > own.index) return;
+            q.state === 'idle' || locked > own.index) return;
         const previous = own.next;
         try { await api.deleteTrack(own.queueId, previous.itemId); }
         catch (error) { if (!retryableRead(error)) throw error; }

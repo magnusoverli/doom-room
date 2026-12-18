@@ -156,6 +156,24 @@ export function mountPreparations(app: Express, manager: PreparationManager, eng
     if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Your list was kept.');
     res.json(album);
   }));
+  app.post(`${prefix}/find-source`, jsonBody(z.strictObject({ entryId: uuid }), async (input, req, res) => {
+    const context = engine.catalogueContext(member(req));
+    if (!integrations?.configured) throw new AppError(422, 'Finding a source needs a Music Assistant connection.');
+    const selection = await manager.selection(credential(req), input.entryId);
+    const source = await operation('find-source', () => integrations.findSource(selection, input.entryId, context), 20_000, req.signal);
+    await manager.ownerOf(credential(req));
+    if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Your list was kept.');
+    res.json(source);
+  }));
+  app.post(`${prefix}/use-source`, jsonBody(z.strictObject({ operation: preparationOperationSchema, entryId: uuid, trackId: z.string().min(1).max(1000) }), async (input, req, res) => {
+    res.json(await manager.recoverCaptured(credential(req), input.operation, input.entryId, input.trackId, async selection => {
+      const context = engine.catalogueContext(member(req));
+      if (!integrations?.configured) throw new AppError(422, 'Finding a source needs a Music Assistant connection.');
+      const recovered = await integrations.recoverSource(selection, input.entryId, input.trackId, context);
+      if (engine.catalogueContext(member(req)) !== context) throw new AppError(401, 'Room membership changed. Your list was kept.');
+      return recovered;
+    }));
+  }));
   app.post(`${prefix}/replace`, jsonBody(z.strictObject({ operation: preparationOperationSchema, entryId: uuid, trackId: z.string().min(1).max(1000) }), async (input, req, res) => {
     res.json(await manager.replaceCaptured(credential(req), input.operation, input.entryId, input.trackId, async () => {
       const context = engine.catalogueContext(member(req));

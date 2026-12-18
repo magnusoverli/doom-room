@@ -8,6 +8,8 @@ export type SongFinder = {
   search(query: string, providers?: string[]): Promise<CatalogueTrack[]>;
   /** One album's tracks in album order, by a streaming service's own album ID. */
   serviceAlbumTracks(provider: string, itemId: string): Promise<CatalogueTrack[]>;
+  externalTrack?(type: 'isrc' | 'musicbrainz_recordingid', value: string): Promise<CatalogueTrack | undefined>;
+  acceptsIds?(track: CatalogueTrack): boolean;
   /** The connected services by domain, when known. */
   providers?: readonly string[];
 };
@@ -96,6 +98,17 @@ export function songSteps(song: SharedSong, connected?: readonly string[]): Step
 /** Finds one shared song with the fewest and fastest lookups. Throws only when no lookup could be made at all. */
 export async function findSong(finder: SongFinder, song: SharedSong): Promise<CatalogueTrack | undefined> {
   let failure: unknown; let checked = false;
+  const accepted = (tracks: CatalogueTrack[]) => finder.acceptsIds ? tracks.filter(finder.acceptsIds) : tracks;
+  for (const [type, id] of [['isrc', song.isrc], ['musicbrainz_recordingid', song.musicBrainzRecordingId]] as const) {
+    if (!id || !finder.externalTrack) continue;
+    try {
+      const track = await finder.externalTrack(type, id);
+      if (track && (finder.acceptsIds?.(track) ?? true) && score(song, track, true) !== undefined &&
+        (!song.album || normalized(song.album) === normalized(track.album)) &&
+        (!song.duration || track.duration && Math.abs(song.duration - track.duration) <= 3) &&
+        normalized(song.title) === normalized(`${track.title} ${track.version}`)) return track;
+    } catch (error) { failure ??= error; }
+  }
   // A second search without "(Remastered)"-style extras, only when the title has them.
   const loose = normalized(song.title, true);
   const queries = [`${song.artist} ${song.title}`, ...(loose && loose !== normalized(song.title) ? [`${song.artist} ${loose}`] : [])];
@@ -104,15 +117,15 @@ export async function findSong(finder: SongFinder, song: SharedSong): Promise<Ca
       let tracks: CatalogueTrack[];
       // The service may not have the album; the next step follows.
       try { tracks = await finder.serviceAlbumTracks(step.provider, step.itemId); checked = true; } catch (error) { failure ??= error; continue; }
-      const found = bestMatch(song, tracks, false);
+      const found = bestMatch(song, accepted(tracks), false);
       if (found) return found;
       // Same album, renamed track: its position, when the lengths agree.
       const numbered = song.trackNumber ? tracks[song.trackNumber - 1] : undefined;
-      if (numbered?.available && song.duration && numbered.duration && Math.abs(song.duration - numbered.duration) <= 5) return numbered;
+      if (numbered?.available && (finder.acceptsIds?.(numbered) ?? true) && song.duration && numbered.duration && Math.abs(song.duration - numbered.duration) <= 5) return numbered;
       continue;
     }
     for (const query of queries) {
-      try { const found = bestMatch(song, await finder.search(query, step.providers)); checked = true; if (found) return found; }
+      try { const found = bestMatch(song, accepted(await finder.search(query, step.providers))); checked = true; if (found) return found; }
       catch (error) { failure ??= error; }
     }
   }
@@ -140,5 +153,6 @@ export class ServiceGates {
 
 /** The same song in anyone's list: so a song another person already imported is found instantly. */
 export function songKey(song: SharedSong) {
-  return JSON.stringify([normalized(song.artist), normalized(song.title), normalized(song.album, true), song.trackNumber, song.duration]);
+  return JSON.stringify([normalized(song.artist), normalized(song.title), normalized(song.album, true), song.trackNumber, song.duration,
+    song.isrc, song.musicBrainzRecordingId]);
 }

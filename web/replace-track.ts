@@ -73,7 +73,46 @@ export class ReplaceTrack {
   }
   private show(entry: PreparedEntryView, ...body: Node[]) {
     const intro = el('p'); intro.append(entry.source === 'upload' ? 'Upload a new file to take the place of ' : 'Choose a song to take the place of ', el('strong', entry.title), '.');
-    this.dialog.replaceChildren(this.header(), intro, ...body);
+    this.dialog.replaceChildren(this.header(), intro);
+    if (entry.canFindSource && !this.saving) {
+      const find = el('button', 'Find another source for this recording', 'secondary find-source');
+      find.type = 'button'; find.onclick = () => void this.findSource(entry);
+      this.dialog.append(find);
+    }
+    this.dialog.append(...body);
+  }
+
+  private async findSource(entry: PreparedEntryView) {
+    const sequence = ++this.sequence;
+    this.loading?.abort(); const controller = new AbortController(); this.loading = controller;
+    const title = el('p', [entry.title, entry.version, entry.artist, entry.album].filter(Boolean).join(' · '));
+    const status = el('p', 'Checking Music Assistant for the same recording…', 'import-status');
+    status.setAttribute('role', 'status');
+    const back = el('button', 'Back to album', 'secondary'); back.type = 'button';
+    back.onclick = () => { this.show(entry, el('p', 'Loading the album…', 'import-status')); void this.load(entry); };
+    const actions = el('div', undefined, 'list-dialog-actions'); actions.append(back);
+    this.dialog.replaceChildren(this.header(), title, status, actions);
+    try {
+      const source = await requestJson<{ provider: string; trackId: string }>('/api/participant/preparations/find-source',
+        { entryId: entry.id }, 22_000, controller.signal);
+      if (sequence !== this.sequence) return;
+      status.textContent = `Found on ${source.provider}. Keep this song in its current position and save the new source?`;
+      const use = el('button', 'Use this source'); use.type = 'button'; actions.append(use);
+      use.onclick = async () => {
+        if (this.locked || sequence !== this.sequence || !this.dialog.open) return;
+        if (this.library.locked) { status.textContent = 'Wait until your playlist shows Saved, then try again.'; return; }
+        this.saving = back.disabled = use.disabled = true; this.refresh();
+        status.textContent = 'Verifying and saving…';
+        try {
+          const saved = await this.library.edit('use-source', { entryId: entry.id, trackId: source.trackId }, entry.title);
+          if (sequence !== this.sequence) return;
+          if (!saved) { status.textContent = this.library.error || 'The new source could not be saved.'; return; }
+          this.dialog.close(); this.replaced(entry.title, `${entry.title} on ${source.provider}`);
+        } finally { this.saving = back.disabled = use.disabled = false; this.refresh(); }
+      };
+    } catch (error) {
+      if (sequence === this.sequence) status.textContent = message(error, 'No matching source found.');
+    } finally { if (this.loading === controller) this.loading = undefined; }
   }
 
   private async load(entry: PreparedEntryView) {

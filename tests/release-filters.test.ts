@@ -1,11 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CatalogueAlbum } from '../src/model.js';
-import { releaseFilters } from '../web/release-filters.js';
+import { releaseFilters, visibleReleases } from '../web/release-filters.js';
 
 function release(name: string, releaseType?: CatalogueAlbum['releaseType'], version = ''): CatalogueAlbum {
   return { id: `${name}:${version}`, name, releaseType, version, year: null, artist: 'Artist', provider: 'library' };
 }
+
+test('release search and sorting keep unknown years last and preserve the original listing', () => {
+  const a = { ...release('Été 10'), year: 2025 }; const b = { ...release('Été 2', 'album', 'Expanded'), year: 1993 };
+  const c = release('Another'); const items = [a, b, c];
+  assert.deepEqual(visibleReleases(items, ' ete ', 'title'), [b, a]);
+  assert.deepEqual(visibleReleases(items, 'expanded', 'newest'), [b]);
+  assert.deepEqual(visibleReleases(items, '1993', 'newest'), [b]);
+  assert.deepEqual(visibleReleases(items, '', 'oldest'), [b, a, c]);
+  assert.deepEqual(items, [a, b, c]);
+});
 
 test('album view separates editions and formats without losing releases or changing their order', () => {
   const albums = [release('Song', 'single'), release('First', 'album', 'Deluxe'), release('First', 'album'),

@@ -22,10 +22,13 @@ export type CatalogueTrack = {
 };
 export type CatalogueArtist = { id: string; name: string; provider: string; description?: string; artwork?: string; sources?: CatalogueArtist[]; matchKind?: CatalogueMatchKind };
 export type CatalogueAlbum = { id: string; name: string; artist: string; provider: string; version: string; year: number | null;
+  checkAvailability?: true;
   releaseType?: 'album' | 'single' | 'ep' | 'live' | 'compilation' | 'soundtrack';
   artwork?: string; artistArtwork?: string; sources?: CatalogueAlbum[]; matchKind?: CatalogueMatchKind };
 export type CataloguePage<T> = { items: T[]; notices?: string[] };
-export type CatalogueBrowse = { artists?: CatalogueArtist[]; albums?: CatalogueAlbum[]; tracks?: CatalogueTrack[]; notices?: string[]; playbackAvailable: boolean };
+export type BrowseKind = 'artists' | 'albums' | 'tracks' | 'more-releases' | 'discography';
+export type ReleaseActions = { nextReleases?: string; discography?: string };
+export type CatalogueBrowse = ReleaseActions & { artists?: CatalogueArtist[]; albums?: CatalogueAlbum[]; tracks?: CatalogueTrack[]; notices?: string[]; playbackAvailable: boolean };
 export interface CatalogueProvider {
   readonly guestOrigin?: string;
   readonly guestAccess?: GuestAccess;
@@ -36,7 +39,7 @@ export interface CatalogueProvider {
   readonly configurationRevision?: string | number;
   attachLosslessPreference?(read: () => boolean): void;
   /** Music is found by artist, then album, then track; songs are never searched for directly. */
-  browse?(kind: 'artists' | 'albums' | 'tracks', value: string, turnId: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse>;
+  browse?(kind: BrowseKind, value: string, turnId: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse>;
 }
 
 export const autoplayModeSchema = z.enum(['off', 'next-participant', 'same-participant']);

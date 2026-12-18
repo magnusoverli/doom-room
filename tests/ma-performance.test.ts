@@ -185,7 +185,12 @@ test('WebSocket reconnection authenticates again, forwards only event identifier
   await wait(() => hints.some(h => h.connected));
   remote.notify(); await wait(() => hints.some(h => h.objectId === remote.queue.queue_id));
   assert.ok(!JSON.stringify(hints).includes('data'));
+  remote.info.schema_version = 133;
   remote.disconnectEvents(); await wait(() => remote.websocketCommands.length === 2);
+  remote.notify('player_updated', 'lighting', { type: 'light', available: true });
+  remote.notify('player_updated', 'stereo', { type: 'multi_channel', available: true });
+  await wait(() => hints.some(h => h.objectId === 'stereo'));
+  assert.ok(!hints.some(h => h.objectId === 'lighting'), 'Non-audio updates must not trigger speaker scans');
   assert.deepEqual(remote.websocketCommands, ['auth', 'auth']); assert.equal(remote.calls.length, 0);
   unsubscribe(); await wait(() => remote.eventClients === 0);
 });

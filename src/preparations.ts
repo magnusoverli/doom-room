@@ -8,7 +8,8 @@ import { writePrivateJson, removePrivateFile, fileStamp } from './store.js';
 import { KeyedSerialQueue } from './serial.js';
 import { BoundedCache } from './bounded-cache.js';
 import { diagnostics } from './diagnostics.js';
-import { recordingDescriptorSchema, sameRecordingEvidence } from './recording-identity.js';
+import { recordingDescriptorSchema, sameRecordingEvidence, verifiedAlternative } from './recording-identity.js';
+import { recordingIds } from './catalogue-grouping.js';
 
 export const preparationLimits = {
   upcoming: 200, entries: 1000, receipts: 5000,
@@ -153,7 +154,7 @@ export type PreparedEntryView = {
   playedBy?: Person[];
   id: string; source: SavedSelection['source']; title: string; artist: string; album: string;
   version: string; provider: string; duration: number | null; addedAt: number; playedAt?: number; playCount: number;
-  artwork?: string; artistArtwork?: string; sourceAvailable?: boolean;
+  artwork?: string; artistArtwork?: string; sourceAvailable?: boolean; canFindSource?: true;
 };
 export type PreparationView = {
   ownerId: string; revision: number; capacity: { upcoming: number; entries: number };
@@ -237,6 +238,9 @@ export class PreparationManager {
     const entry = (item: Entry): PreparedEntryView => {
       const playedBy = item.state === 'upcoming' && this.playedBy?.(state.ownerId, item.selection);
       return { id: item.id, source: item.selection.source,
+      ...(item.selection.source === 'music-assistant' && item.selection.recording.identity &&
+        item.selection.recording.identity.duration && item.selection.recording.identity.album?.name &&
+        recordingIds(item.selection.recording.identity).length ? { canFindSource: true as const } : {}),
       ...(playedBy && playedBy.length ? { playedBy } : {}),
       title: item.selection.metadata.title, artist: item.selection.metadata.artist, album: item.selection.metadata.album,
       version: item.selection.metadata.version, provider: item.selection.metadata.provider, duration: item.selection.metadata.duration,
@@ -384,8 +388,28 @@ export class PreparationManager {
     entryId = input(id, entryId);
     return this.track(this.captureOutsideTransaction(credential, operation, `${entryId}:${reference}`, async () => [await capture()], 'replace', (state, selections) => this.replaceSelection(state, entryId, selections[0]!)));
   }
+  /** Refresh only the source of the same queued recording. Keep the entry, position and play history. */
+  recoverCaptured(credential: string, operation: PreparationOperation, entryId: string, reference: string,
+    capture: (saved: SavedSelection) => Promise<SavedSelection>) {
+    entryId = input(id, entryId);
+    return this.track(this.captureOutsideTransaction(credential, operation, `${entryId}:${reference}`, async () => {
+      const saved = await this.selection(credential, entryId);
+      return [saved, await capture(saved)];
+    }, 'recover', (state, selections) => {
+      const entry = this.find(state, entryId);
+      const [original, recovered] = selections;
+      if (entry.state !== 'upcoming' || JSON.stringify(entry.selection) !== JSON.stringify(original) ||
+          original?.source !== 'music-assistant' || recovered?.source !== 'music-assistant' ||
+          recovered.sourceBindingId !== original.sourceBindingId || !recovered.recording.identity ||
+          !verifiedAlternative(original.recording, recovered.recording.identity)) {
+        throw new AppError(409, 'This song changed. Refresh your playlist before finding another source.');
+      }
+      entry.selection = recovered;
+      return entry.id;
+    }));
+  }
   private async captureOutsideTransaction(credential: string, operation: PreparationOperation, reference: string, capture: () => Promise<SavedSelection[]>,
-    kind: 'capture' | 'replace' | 'album', apply: (state: PreparationState, selections: SavedSelection[]) => string | string[]) {
+    kind: 'capture' | 'replace' | 'album' | 'recover', apply: (state: PreparationState, selections: SavedSelection[]) => string | string[]) {
     const access = identity(credential); operation = input(preparationOperationSchema, operation);
     const payload = hash(reference); const intents = intentsOf(kind, operation, payload); const intent = intents[0];
     const key = `${access.ownerId}:${operation.id}`;

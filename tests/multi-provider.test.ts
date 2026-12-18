@@ -22,6 +22,32 @@ const album = (provider: string, name = 'Black album') => ({ ...media(provider, 
 const track = (provider: string) => ({ ...media(provider, 'track', 'Enter Sandman', [['musicbrainz_recordingid', mbRecording], ['isrc', 'USABC9100001']]),
   artists: [{ name: 'Metallica' }], album: { name: 'Black album', version: '', external_ids: [['musicbrainz_albumid', mbRelease]] as [string, string][] }, duration: 331, track_number: 1, disc_number: 1 });
 
+test('recovery rejects ID collisions, tries a second identifier, and retains the saved recording on conflicts', async t => {
+  const original = { ...track('spotify'), metadata: { explicit: true } };
+  const alternative = { ...track('tidal'), metadata: { explicit: true } };
+  const saved = { provider: original.provider, uri: original.uri, itemId: original.item_id, version: '', identity: original };
+  const calls: string[] = []; let answer: unknown;
+  const client = new MusicAssistantClient('http://localhost:8095', 'SECRET', 8000, { async read(path, command, args = {}) {
+    if (path === '/info') return { schema_version: 133 };
+    assert.equal(command, 'music/tracks/get_by_external_id');
+    const { external_id } = args as { external_id: string };
+    calls.push(external_id); return external_id === mbRecording ? answer : original;
+  } });
+  t.after(() => client.close());
+  for (answer of [null, original, { ...alternative, duration: 335 }, { ...alternative, version: 'Remastered' },
+    { ...alternative, album: { name: 'Greatest Hits' } }, { ...alternative, metadata: { explicit: false } },
+    { ...alternative, artists: [{ name: 'Tribute Band' }] }, { ...alternative, external_ids: [['musicbrainz_recordingid', other]] },
+    { ...alternative, provider_mappings: [] }, { ...alternative, is_playable: false },
+    { ...alternative, provider_mappings: original.provider_mappings },
+    { ...alternative, provider_mappings: [...original.provider_mappings, { ...alternative.provider_mappings[0], available: false }] }]) {
+    await assert.rejects(client.findAlternative(saved), /No new source/);
+  }
+  answer = { ...alternative, provider: 'library', provider_mappings: [...original.provider_mappings, ...alternative.provider_mappings] };
+  assert.equal((await client.findAlternative(saved)).provider, 'tidal');
+  assert.deepEqual(calls.slice(-2), ['USABC9100001', mbRecording]);
+  await assert.rejects(client.findAlternative({ ...saved, identity: undefined }), /no saved recording identifier/);
+});
+
 test('group browsing starts the next provider while the first is still pending, retaining source order', async t => {
   let release!: () => void; let thirdStarted!: () => void;
   const slow = new Promise<void>(resolve => { release = resolve; }); t.after(() => release());

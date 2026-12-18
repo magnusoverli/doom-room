@@ -22,7 +22,9 @@ This uses the [MA player configuration API](https://github.com/music-assistant/s
 
 ## Music Assistant compatibility
 
-Compatibility uses the supported **API schema (currently 65)**, server identity, and the Sendspin authentication/pairing exchanges. There is no 2.10.8 version ceiling.
+Compatibility uses the supported **API schema (65 or 133)**, server identity, and the Sendspin authentication/pairing exchanges.
+
+MA **2.11.0** uses [aiosendspin 14.0.0](https://github.com/music-assistant/server/blob/2.11.0/music_assistant/providers/sendspin/manifest.json). Its [authenticated proxy](https://github.com/music-assistant/server/blob/2.11.0/music_assistant/controllers/webserver/sendspin_proxy.py) and [web-player pairing](https://github.com/music-assistant/server/blob/2.11.0/music_assistant/providers/sendspin/provider.py#L1630-L1700) still accept Doom Room’s token and pairing messages. Updating a speaker’s name and visibility requires MA player configuration write permission. Host diagnostics show the MA playback quality tier when available. The actual codec comes from the audio stream.
 
 MA **2.10.9** has schema 65 and `aiosendspin[server]==10.2.1`. Its authenticated Sendspin proxy and `pair_web_player` implementation are identical to 2.10.8. Its frontend automatically connects and pairs the browser player; Doom Room follows that lifecycle. This is source verification, not a claim of tested audible playback on an installed MA server.
 

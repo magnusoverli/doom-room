@@ -17,8 +17,10 @@ import { codecSelection } from './audio-codec-selection.js';
 export type SpeakerConnection = { origin: string; token: string; epoch: string; scope: string; version: string; serverId: string };
 export type SpeakerContext = { origin: string; base: string; kind: 'lan' | 'ingress' | 'public'; valid: () => boolean };
 type Transfer = { bytesToBrowser: number; peakQueuedBytes: number; connections: number; rate: ReturnType<SpeakerRelay['rates']> };
+const playbackQuality = z.enum(['compressed', 'lossless_compressed', 'lossless_uncompressed']);
+type OutputPreference = { preferredFormat?: string; playbackQuality?: z.infer<typeof playbackQuality> };
 export type BrowserSpeakerView = { id: string; name: string; active: boolean; connected: boolean; paired: boolean; expiresAt: number; configurationError?: string; audio?: AudioHealth; audioReportedAt?: number; transfer?: Transfer;
-  network?: 'lan' | 'online'; preferredFormat?: string; configurationCheckedAt?: number; codecSelection?: ReturnType<typeof codecSelection> };
+  network?: 'lan' | 'online'; configurationCheckedAt?: number; codecSelection?: ReturnType<typeof codecSelection> } & OutputPreference;
 type Session = BrowserSpeakerView & { clientId: string; device: BrowserDevice; owner: string; epoch: string; context: SpeakerContext; leaseUntil: number; close?: () => void; pairing?: Promise<void>; configuring?: Promise<void>; configuredName?: string; revoked: boolean; transferStats?: () => Transfer };
 export const speakerCookie = 'doom_room_browser_speaker';
 export const speakerPath = '/api/browser-speaker';
@@ -72,11 +74,16 @@ async function pair(connection: SpeakerConnection, token: string) {
 }
 
 /** Only the silent room analyser should opt out of Music Assistant group volume. */
-export async function configureBrowserPlayer(connection: SpeakerConnection, clientId: string, name: string, current: () => boolean, silent = false): Promise<{ preferredFormat?: string } | void> {
+export async function configureBrowserPlayer(connection: SpeakerConnection, clientId: string, name: string, current: () => boolean, silent = false): Promise<OutputPreference | void> {
   const transport = new MusicAssistantTransport(connection.origin, connection.token, 20_000);
+  // MA 2.11 replaces the exact Sendspin format with a quality tier. Only
+  // inspect this client's protocol, and never infer an actual codec from it.
+  const qualityKey = `${clientId}||protocol||playback_quality`;
+  const quality = z.object({ value: playbackQuality }).optional().catch(undefined);
   const schema = z.object({ player_id: z.literal(clientId), name: z.string().nullable().optional(),
-    values: z.object({ hide_in_ui: z.object({ value: z.boolean().nullable() }),
+    values: z.looseObject({ hide_in_ui: z.object({ value: z.boolean().nullable() }),
       volume_control: z.object({ value: z.string().nullable(), options: z.array(z.object({ value: z.string() })) }).nullish().catch(undefined),
+      playback_quality: quality,
       preferred_sendspin_format: z.object({ value: z.string().nullable() }).optional() }) });
   try {
     const config = schema.parse(await transport.read('/api', 'config/players/get', { player_id: clientId }));
@@ -93,6 +100,8 @@ export async function configureBrowserPlayer(connection: SpeakerConnection, clie
       catch { /* Keep the analyser connected even without permission to change volume control. */ }
     }
     const preferred = saved.values.preferred_sendspin_format?.value;
+    const tier = quality.parse(saved.values[qualityKey])?.value ?? saved.values.playback_quality?.value;
+    if (tier) return { playbackQuality: tier };
     return { preferredFormat: preferred && /^(automatic|(opus|flac|pcm):\d{4,6}:\d{1,2}:\d)$/.test(preferred) ? preferred : undefined };
   } finally { transport.close(); }
 }
@@ -124,7 +133,7 @@ export class BrowserSpeakers {
     }
   }
   private view(s: Session): BrowserSpeakerView { return { id: s.id, name: s.name, active: s.active, connected: s.connected, paired: s.paired, expiresAt: s.expiresAt,
-    network: s.context.kind === 'public' ? 'online' : 'lan', preferredFormat: s.preferredFormat, configurationCheckedAt: s.configurationCheckedAt,
+    network: s.context.kind === 'public' ? 'online' : 'lan', preferredFormat: s.preferredFormat, playbackQuality: s.playbackQuality, configurationCheckedAt: s.configurationCheckedAt,
     codecSelection: codecSelection(s.audio, s.preferredFormat),
     ...(s.configurationError ? { configurationError: s.configurationError } : {}),
     ...(s.audio ? { audio: { ...s.audio }, audioReportedAt: s.audioReportedAt } : {}),
@@ -143,9 +152,9 @@ export class BrowserSpeakers {
     const current = () => this.usable(s) && s.connected && s.close === close && s.name === name;
     s.configurationCheckedAt = this.now();
     s.configuring = this.configure(connection, s.clientId, name, current).then(result => {
-      if (current()) { s.preferredFormat = result?.preferredFormat; s.configuredName = name; s.configurationError = undefined; this.changed(); }
+      if (current()) { s.preferredFormat = result?.preferredFormat; s.playbackQuality = result?.playbackQuality; s.configuredName = name; s.configurationError = undefined; this.changed(); }
     }).catch(() => {
-      if (current()) { s.preferredFormat = undefined; s.configurationError = 'Browser player naming/group visibility could not be updated. Check Music Assistant player-configuration permissions.'; }
+      if (current()) { s.preferredFormat = undefined; s.playbackQuality = undefined; s.configurationError = 'Browser player naming/group visibility could not be updated. Check Music Assistant player-configuration permissions.'; }
     }).finally(() => { s.configuring = undefined; });
     return s.configuring;
   }
@@ -234,7 +243,7 @@ export class BrowserSpeakers {
           toMa.close(); toBrowser.close();
           diagnostics.record('audio-relay-bytes', toBrowser.bytes); diagnostics.record('audio-relay-peak', toBrowser.peakBytes);
           client.terminate(); remote.terminate();
-          s.audio = undefined; s.audioReportedAt = undefined; s.preferredFormat = undefined; s.configurationCheckedAt = undefined;
+          s.audio = undefined; s.audioReportedAt = undefined; s.preferredFormat = undefined; s.playbackQuality = undefined; s.configurationCheckedAt = undefined;
           s.connected = false; s.paired = false; s.active = false; s.close = undefined; s.configuredName = undefined; s.expiresAt = this.now() + 60_000; this.changed();
         };
         const toMa = new SpeakerRelay(client, remote, finish, () => this.usable(s));

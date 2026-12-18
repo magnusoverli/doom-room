@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, type CatalogueProvider, type CatalogueBrowse, type OutputState, type GuestAccess } from './model.js';
+import { AppError, type BrowseKind, type CatalogueProvider, type CatalogueBrowse, type OutputState, type GuestAccess } from './model.js';
 import { findSong, ServiceGates, songKey, type SongFinder } from './list-import.js';
 import { BoundedCache } from './bounded-cache.js';
 import { UpstreamError } from './upstream-error.js';
@@ -15,6 +15,7 @@ import type { SupervisorHints } from './supervisor.js';
 import { SerialQueue } from './serial.js';
 import { bulkCatalogue, operation } from './operation.js';
 import { CatalogueReferences, artworkPath } from './catalogue-references.js';
+import { recordingIds } from './catalogue-grouping.js';
 import { OutputMonitor } from './output-monitor.js';
 import { playbackCompatibility, supportsPlaybackSchema, supportsQueueTransfer } from './music-assistant-policy.js';
 import type { PlaybackProblem } from './playback-problem.js';
@@ -338,6 +339,15 @@ export class IntegrationManager implements CatalogueProvider {
     let filters = this.filterless !== revision;
     const finder: SongFinder = {
       providers: filters ? providers : undefined,
+      ...(song.isrc || song.musicBrainzRecordingId ? {
+        externalTrack: (type, id) => this.gates.run(ServiceGates.key(undefined), async () => api.externalTrack?.(type, id)),
+        acceptsIds: track => {
+          const identity = api.listedRecording(track, this.preferLossless()).recording.identity;
+          const ids = identity ? recordingIds(identity) : [];
+          return [ ['isrc', song.isrc], ['musicbrainz_recordingid', song.musicBrainzRecordingId] ].every(([type, value]) =>
+            !value || !ids.some(([key]) => key === type) || ids.some(([key, id]) => key === type && id === value.toLowerCase()));
+        },
+      } : {}),
       serviceAlbumTracks: (provider, itemId) => this.gates.run(provider, () => api.serviceAlbumTracks(provider, itemId)),
       search: async (query, only) => {
         // A Music Assistant without per-source search answers every search unrestricted from then on.
@@ -367,15 +377,19 @@ export class IntegrationManager implements CatalogueProvider {
     this.services = { revision, domains, expires: Date.now() + 5 * 60_000 };
     return domains;
   }
-  async browse(kind: 'artists' | 'albums' | 'tracks', value: string, context: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
+  async browse(kind: BrowseKind, value: string, context: string, preview?: (page: CatalogueBrowse) => void): Promise<CatalogueBrowse> {
     const revision = this.catalogueRevision; const api = this.getApi();
     let result: CatalogueBrowse;
     if (kind === 'artists') {
       const page = await api.artists(value);
       result = { playbackAvailable: this.playbackAvailable, notices: page.notices, artists: page.items.map(a => this.catalogueItem(a, 'artist', context)) };
-    } else if (kind === 'albums') {
-      const page = await api.albums(this.unseal(value, 'artist', context));
-      result = { playbackAvailable: this.playbackAvailable, notices: page.notices, albums: page.items.map(a => this.catalogueItem(a, 'album', context)) };
+    } else if (kind !== 'tracks') {
+      const page = kind === 'albums' ? await api.albums(this.unseal(value, 'artist', context))
+        : await api.extendReleases?.(this.unseal(value, kind, context), kind);
+      if (!page) throw new AppError(422, 'Extended releases are unavailable on this connection.');
+      result = { playbackAvailable: this.playbackAvailable, notices: page.notices, albums: page.items.map(a => this.catalogueItem(a, 'album', context)),
+        ...(page.nextReleases && { nextReleases: this.seal(page.nextReleases, 'more-releases', context) }),
+        ...(page.discography && { discography: this.seal(page.discography, 'discography', context) }) };
     } else {
       // Only correlate the two private projections by exact references, never by
       // title or position. A newly verified group gets its own playback capability.
@@ -444,6 +458,25 @@ export class IntegrationManager implements CatalogueProvider {
     const result = await this.getApi().albumTracksFor(saved.recording);
     if (epoch !== this.catalogueRevision) throw new AppError(409, 'The catalogue connection changed. Try again.');
     return { ...result, tracks: result.tracks.map(track => this.catalogueItem(track, 'track', context)), playbackAvailable: this.playbackAvailable };
+  }
+  private repairScope(entryId: string, selection: SavedSelection) {
+    return `repair:${entryId}:${createHash('sha256').update(JSON.stringify(selection)).digest('hex')}`;
+  }
+  async findSource(selection: SavedSelection, entryId: string, context: string) {
+    const saved = this.savedSource(selection); const epoch = this.catalogueRevision; const api = this.getApi();
+    if (!api.findAlternative) throw new AppError(422, 'Recording lookup is unavailable on this connection.');
+    const track = await this.gates.run(ServiceGates.key(undefined), () => api.findAlternative!(saved.recording));
+    if (epoch !== this.catalogueRevision) throw new AppError(409, 'The catalogue changed. Find the recording again.');
+    return { provider: track.provider, trackId: this.seal(track.id, this.repairScope(entryId, saved), context) };
+  }
+  async recoverSource(selection: SavedSelection, entryId: string, trackId: string, context: string): Promise<SavedSelection> {
+    const saved = this.savedSource(selection); const epoch = this.catalogueRevision; const api = this.getApi();
+    if (!api.captureAlternative) throw new AppError(422, 'Recording lookup is unavailable on this connection.');
+    const id = this.unseal(trackId, this.repairScope(entryId, saved), context);
+    const { recording, provider, artworkId, artistArtworkId } = await api.captureAlternative(saved.recording, id);
+    if (epoch !== this.catalogueRevision) throw new AppError(409, 'The catalogue changed. Your song is unchanged.');
+    return { ...saved, recording, metadata: { ...saved.metadata, provider, artworkId: artworkId ?? saved.metadata.artworkId,
+      artistArtworkId: artistArtworkId ?? saved.metadata.artistArtworkId } };
   }
   async resolveSaved(selection: SavedSelection, context: string, trackId: string) {
     const saved = this.savedSource(selection); const revision = this.state.revision; const epoch = this.catalogueRevision;

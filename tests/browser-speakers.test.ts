@@ -37,12 +37,13 @@ async function listen(t: TestContext, handler?: RequestListener) {
   const port = (server.address() as AddressInfo).port;
   return { server, port, url: `http://127.0.0.1:${port}` };
 }
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, schema: 65 | 133 = 65) {
   const auth: unknown[] = []; const commands: unknown[] = [];
   let configurationFailure = false;
   let playerConfig = { player_id: clientId, name: null as string | null, values: { hide_in_ui: { value: null as boolean | null }, volume_normalization: { value: true } } };
   const app = express(); app.use(express.json());
-  app.get('/info', (_req, res) => res.json({ server_id: connection.serverId, server_version: connection.version, schema_version: 65 }));
+  const version = schema === 133 ? '2.11.0' : connection.version;
+  app.get('/info', (_req, res) => res.json({ server_id: connection.serverId, server_version: version, schema_version: schema }));
   app.post('/api', (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer fixture-only'); commands.push(req.body);
     if (req.body.command.startsWith('config/players/')) {
@@ -67,7 +68,7 @@ async function fixture(t: TestContext) {
     });
   });
   let epoch = 'epoch-1';
-  const speakers = new BrowserSpeakers(() => ({ ...connection, origin: upstream.url, epoch })); t.after(() => speakers.close());
+  const speakers = new BrowserSpeakers(() => ({ ...connection, version, origin: upstream.url, epoch })); t.after(() => speakers.close());
   const local = await listen(t);
   const context = { ...lan, origin: local.url };
   speakers.attach(local.server, req => speakerContext(req, 'lan', local.url, local.port));
@@ -125,8 +126,8 @@ test('unregistered, wrong-origin, wrong-owner and off-route websocket upgrades n
   assert.equal(f.auth.length, 0);
 });
 
-test('relay authenticates server-side, preserves binary/text framing, binds pairing and closes on revocation', async t => {
-  const f = await fixture(t);
+for (const schema of [65, 133] as const) test(`schema ${schema}: relay authenticates server-side, preserves binary/text framing, binds pairing and closes on revocation`, async t => {
+  const f = await fixture(t, schema);
   const socket = f.connect(); await once(socket, 'open');
   assert.deepEqual(f.auth, [{ type: 'auth', token: 'fixture-only', client_id: clientId }]);
   const binary = Buffer.from([0, 255, 32, 127]); const echoed = once(socket, 'message'); socket.send(binary);
@@ -343,6 +344,22 @@ test('player naming/group configuration failure leaves audio paired and retries 
   const count = f.commands.length;
   f.speakers.status(f.input.id, owner, f.context, 'Magnus');
   assert.equal(f.commands.length, count);
+});
+
+test('MA 2.11 reports only the bound Sendspin quality tier without writing settings or guessing a format', async t => {
+  const app = express(); app.use(express.json());
+  const values: Record<string, unknown> = { hide_in_ui: { value: false }, 'foreign||protocol||playback_quality': { value: 'compressed' } };
+  app.post('/api', (req, res) => {
+    assert.equal(req.body.command, 'config/players/get');
+    res.json({ player_id: clientId, name: 'Browser', values });
+  });
+  const server = await listen(t, app);
+  const read = () => configureBrowserPlayer({ ...connection, version: '2.11.0', origin: server.url }, clientId, 'Browser', () => true);
+  assert.equal((await read())?.playbackQuality, undefined);
+  values.playback_quality = { value: 'lossless_compressed' };
+  assert.deepEqual(await read(), { playbackQuality: 'lossless_compressed' });
+  values[`${clientId}||protocol||playback_quality`] = { value: 'compressed' };
+  assert.deepEqual(await read(), { playbackQuality: 'compressed' });
 });
 
 test('configuration patches only the bound player name/visibility and refuses malformed or stale reads', async t => {

@@ -15,6 +15,9 @@ export const sharedSongSchema = z.object({
   artist: text, title: text, album: z.string().trim().max(500).catch(''),
   trackNumber: z.number().int().min(1).max(1000).nullable().catch(null),
   duration: z.number().int().min(1).max(24 * 60 * 60).nullable().catch(null),
+  // Optional v1 hints. Older exports and entries with malformed hints still import.
+  isrc: z.string().trim().regex(/^[a-z]{2}[a-z0-9]{3}\d{7}$/i).toUpperCase().optional().catch(undefined),
+  musicBrainzRecordingId: z.string().regex(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i).toLowerCase().optional().catch(undefined),
   albumLinks: z.array(z.object({ service: z.string().max(40), url: z.string().max(2000) })).max(10).catch([]),
 });
 export type SharedSong = z.infer<typeof sharedSongSchema>;

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from './catalogue-grouping.js';
+import { recordingIds, sameCatalogueItem, sameMetadataPresentation, type IdentityMedia } from './catalogue-grouping.js';
 import { sourceQualitySchema } from './source-quality.js';
 
 const external = z.array(z.tuple([z.string().max(100), z.string().max(500)])).max(100).optional();
@@ -24,6 +24,15 @@ export const recordingDescriptorSchema = recordingReferenceSchema.extend({
 });
 export type RecordingReference = z.infer<typeof recordingReferenceSchema>;
 export type RecordingDescriptor = z.infer<typeof recordingDescriptorSchema>;
+
+/** A newly discovered source needs corroborating recording IDs and edition evidence.
+ * A provider mapping, similar name or MusicBrainz release group alone cannot authorize repair. */
+export function verifiedAlternative(saved: RecordingDescriptor, candidate: IdentityMedia) {
+  const original = saved.identity;
+  if (!original || !sameMetadataPresentation('track', original, candidate)) return false;
+  const ids = recordingIds(candidate);
+  return recordingIds(original).some(([type, id]) => ids.some(([key, value]) => type === key && id === value));
+}
 
 export function sameRecordingEvidence(a: IdentityMedia, b: IdentityMedia) {
   const reference = (item: IdentityMedia) => ({ provider: item.provider, itemId: item.item_id,

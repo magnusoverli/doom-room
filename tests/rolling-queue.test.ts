@@ -12,8 +12,8 @@ import { attachAutoplay } from '../src/autoplay.js';
 import { startMusicAssistantFixture } from './fixtures/music-assistant.js';
 import { findCatalogueTrack } from './fixtures/find-track.js';
 
-async function fixture(t: TestContext) {
-  const remote = await startMusicAssistantFixture();
+async function fixture(t: TestContext, schema: 65 | 133 = 65) {
+  const remote = await startMusicAssistantFixture(0, schema);
   const dir = await mkdtemp('/tmp/opencode/doom-room-rolling-');
   const manager = new IntegrationManager(new IntegrationFileStore(dir)); await manager.init();
   await manager.save(remote.origin, 'fixture-token', 0); await manager.check(manager.view().revision);
@@ -146,8 +146,25 @@ test('an early external skip to the exact queued item does not consume it or adv
   assert.equal(f.adapter.ownsPlayback, false);
 });
 
-test('an ignored removal never appends a third song; the next setting applies after the locked song', async t => {
-  const f = await fixture(t);
+for (const locked of [false, true]) test(`schema 133: a buffered successor follows playlist edits only while replaceable (locked=${locked})`, async t => {
+  const f = await fixture(t, 133);
+  const first = await f.b.add('Secret B'); const other = await f.b.add('New first song');
+  await f.engine.setAutoplay('next-participant', 0); await f.start();
+  f.q.index_in_buffer = 1;
+  f.q.last_locked_index = locked ? 1 : 0;
+  const previous = (f.q.next_item as { queue_item_id: string }).queue_item_id;
+  await f.b.move(other, first); await f.engine.drain();
+  assert.deepEqual(f.remote.calls.filter(c => c.command === 'player_queues/delete_item').map(c => c.args.item_id_or_index), locked ? [] : [previous]);
+  assert.deepEqual(f.writes(), locked ? ['replace', 'add'] : ['replace', 'add', 'add']);
+  assert.equal(f.q.items, 2);
+  assert.doesNotMatch(JSON.stringify(f.host()), /Secret B|New first song/);
+  await f.boundary();
+  assert.equal(f.b.view().ownPlayback?.track.title, locked ? 'Secret B' : 'New first song');
+  assert.equal((await f.b.read()).upcoming[0]?.id, locked ? other : first);
+});
+
+for (const schema of [65, 133] as const) test(`schema ${schema}: a removal racing a lock never appends a third song`, async t => {
+  const f = await fixture(t, schema);
   await f.b.add('Secret B'); await f.a.add('New first song');
   await f.engine.setAutoplay('next-participant', 0); await f.start();
   f.remote.bufferBeforeDelete();

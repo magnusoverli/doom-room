@@ -1,4 +1,4 @@
-import type { CatalogueTrack, CatalogueArtist, CatalogueAlbum, View } from '../src/model';
+import type { CatalogueTrack, CatalogueArtist, CatalogueAlbum, CatalogueBrowse, ReleaseActions, View } from '../src/model';
 import { el, link } from './dom';
 import { whenIdle } from './idle';
 import { roomLogoMark, setRoomLogo } from './room-logo';
@@ -10,7 +10,7 @@ import { PlayerController } from './player-controller';
 import { Playback, roomMessages } from './playback';
 import { ViewNodes, children, prop, text, attr } from './view-nodes';
 import { CatalogueRow } from './catalogue-row';
-import { releaseFilters } from './release-filters';
+import { releaseFilters, visibleReleases, type ReleaseSort } from './release-filters';
 import { PublicRoom } from './public-room';
 import { displayHasSideRail, observeDisplayLayout } from './display-stage';
 import { joinQrImage } from './join-qr';
@@ -68,6 +68,18 @@ let catalogueSequence = 0;
 let artists: CatalogueArtist[] = [];
 let releases = releaseFilters([]);
 let releaseIndex = 0;
+let releaseActions: ReleaseActions = {};
+let releaseQuery = '';
+let releaseSort: ReleaseSort = 'newest';
+let loadingReleases = false;
+let releaseMessage = '';
+let filteredReleases: { category: CatalogueAlbum[]; query: string; sort: ReleaseSort; items: CatalogueAlbum[] } | undefined;
+function currentReleases(category: CatalogueAlbum[]) {
+  if (filteredReleases?.category !== category || filteredReleases.query !== releaseQuery || filteredReleases.sort !== releaseSort) {
+    filteredReleases = { category, query: releaseQuery, sort: releaseSort, items: visibleReleases(category, releaseQuery, releaseSort) };
+  }
+  return filteredReleases.items;
+}
 let chosenArtist: CatalogueArtist | undefined;
 let chosenAlbum: CatalogueAlbum | undefined;
 let artistNotices: string[] = [];
@@ -86,6 +98,7 @@ let releaseBatch: (() => void) | undefined;
 function stopBatches() { releaseBatch?.(); releaseBatch = undefined; }
 signal.addEventListener('abort', stopBatches, { once: true });
 const browseSnapshot = () => ({ results, searchText, searchDone, artists, releases, releaseIndex, chosenArtist, chosenAlbum,
+  releaseActions, releaseQuery, releaseSort,
   artistNotices, albumNotices, trackNotices, partialTracks, visibleRows, scroll: scrollY, searchOpen, sheetDepth });
 function setSearchOpen(open: boolean) {
   searchOpen = open; if (!open) sheetDepth = 0;
@@ -96,6 +109,8 @@ function restoreBrowse(snapshot?: ReturnType<typeof browseSnapshot>, query = sna
   visibleRows = snapshot?.visibleRows ?? batchSize;
   results = snapshot?.results ?? []; searchText = query; searchDone = snapshot?.searchDone ?? false;
   artists = snapshot?.artists ?? []; releases = snapshot?.releases ?? releaseFilters([]); releaseIndex = snapshot?.releaseIndex ?? 0;
+  releaseActions = snapshot?.releaseActions ?? {}; releaseQuery = snapshot?.releaseQuery ?? ''; releaseSort = snapshot?.releaseSort ?? 'newest';
+  filteredReleases = undefined;
   chosenArtist = snapshot?.chosenArtist; chosenAlbum = snapshot?.chosenAlbum;
   artistNotices = snapshot?.artistNotices ?? []; albumNotices = snapshot?.albumNotices ?? [];
   partialTracks = snapshot?.partialTracks ?? false;
@@ -369,7 +384,33 @@ async function run(action: () => Promise<void> | void) {
   }
 }
 function resetCatalogueTask() {
+  loadingReleases = false; releaseMessage = '';
   catalogueSequence++; catalogueBusy = false; searching = false; catalogueError = ''; catalogueRetry = undefined;
+}
+function acceptReleases(response: CatalogueBrowse, extend = false) {
+  const selected = extend && releases[releaseIndex]?.label;
+  releases = releaseFilters(response.albums ?? []);
+  releaseIndex = Math.max(0, releases.findIndex(filter => filter.label === selected));
+  releaseActions = { nextReleases: response.nextReleases, discography: response.discography };
+  albumNotices = response.notices ?? [];
+  if (!extend) { releaseQuery = ''; releaseSort = 'newest'; }
+}
+/** Keep the current list usable while extending it. A failed page leaves its own retry button. */
+async function extendReleases(kind: 'more-releases' | 'discography', value: string) {
+  if (loadingReleases || catalogueBusy) return;
+  const sequence = ++catalogueSequence;
+  loadingReleases = true; releaseMessage = 'Checking for more releases…'; render();
+  try {
+    const page = await catalogue.browse(kind, value);
+    if (sequence !== catalogueSequence || !page) return;
+    acceptReleases(page, true);
+    visibleRows += batchSize;
+    releaseMessage = `${page.albums?.length ?? 0} releases loaded across all categories.`;
+  } catch (cause) {
+    if (sequence === catalogueSequence) releaseMessage = cause instanceof Error ? cause.message : 'Could not check more releases. Try again.';
+  } finally {
+    if (sequence === catalogueSequence) { loadingReleases = false; render(); browseHistory?.remember(); }
+  }
 }
 function showCatalogueStart() {
   const results = root.querySelector<HTMLElement>('.catalogue-results');
@@ -387,6 +428,7 @@ function showCatalogueStart() {
 }
 /** `replace`: the new list takes the current history entry's place (a new search in the phone sheet). */
 async function runCatalogue(action: CatalogueAction, replace = false) {
+  loadingReleases = false; releaseMessage = '';
   // browse() adopts the pointer-down request before cancelling older work.
   const sequence = ++catalogueSequence;
   const focusId = document.activeElement instanceof HTMLElement ? document.activeElement.id : '';
@@ -632,7 +674,7 @@ function participant() {
     node.oninput = () => {
       searchText = node.value;
       catalogue.cancel();
-      if (catalogueBusy) { resetCatalogueTask(); render(); }
+      if (catalogueBusy || loadingReleases) { resetCatalogueTask(); render(); }
     };
     return node;
   });
@@ -677,7 +719,8 @@ function participant() {
   const foundNodes: Node[] = [];
   // One level at a time: matching artists, then the chosen artist's albums, then the chosen album's tracks.
   const level = chosenAlbum ? 'track' : chosenArtist ? 'album' : 'artist';
-  const { items: albums, label: releaseLabel } = releases[releaseIndex]!;
+  const { items: category, label: releaseLabel } = releases[releaseIndex]!;
+  const albums = level === 'album' ? currentReleases(category) : category;
   const releaseHeading = releases.length > 1 ? 'Releases' : releaseLabel;
   const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
   const resultSummary = level === 'album' && releaseHeading !== 'Albums' ? counted(albums.length, 'release')
@@ -721,7 +764,7 @@ function participant() {
       const filter = v.el('release-filter', 'select', undefined, 'release-filter');
       attr(filter, 'aria-label', 'Release type');
       children(filter, ...releases.map(({ label, items }, index) => {
-        const option = v.el(`release-${index}`, 'option', `${label} (${items.length})`);
+        const option = v.el(`release-${index}`, 'option', `${label} (${items.length}${releaseActions.nextReleases ? ' loaded' : ''})`);
         option.value = String(index); return option;
       }));
       prop(filter, 'selectedIndex', releaseIndex);
@@ -730,6 +773,20 @@ function participant() {
         render(); browseHistory?.remember();
       };
       foundNodes.push(filter);
+    }
+    if (level === 'album' && !catalogueBusy && (category.length > 1 || releaseQuery || releaseSort !== 'newest')) {
+      const tools = v.el('release-tools', 'div', undefined, 'release-tools');
+      const query = v.el('release-query', 'input'); query.type = 'search'; query.id = 'release-query'; query.maxLength = 100;
+      query.placeholder = 'Filter loaded releases'; attr(query, 'aria-label', query.placeholder); prop(query, 'value', releaseQuery);
+      query.oninput = () => { releaseQuery = query.value; visibleRows = batchSize; render(); browseHistory?.remember(); };
+      const sort = v.el('release-sort', 'select'); attr(sort, 'aria-label', 'Sort loaded releases');
+      children(sort, ...(['newest', 'oldest', 'title'] as const).map((key, index) => {
+        const option = v.el(`order-${key}`, 'option', ['Newest first', 'Oldest first', 'Title A–Z'][index]);
+        option.value = key; return option;
+      }));
+      prop(sort, 'value', releaseSort);
+      sort.onchange = () => { releaseSort = sort.value as ReleaseSort; visibleRows = batchSize; render(); browseHistory?.remember(); };
+      children(tools, query, sort); foundNodes.push(tools);
     }
   }
   const rowIds = new Set<string>(); const occurrences = new Map<string, number>();
@@ -743,7 +800,9 @@ function participant() {
     return renderer.update(kind, item, { music, online: realtime && view!.connected, position,
       canPlay: Boolean(view!.myTurn), playbackAvailable: Boolean(view!.catalogue?.playbackAvailable), starting: player.starting,
       play: track => { error = ''; playTrack(track); },
-      prepare: selected => catalogue.prepare(kind === 'artist' ? 'albums' : 'tracks', selected.id), unprepare: () => catalogue.unprepare(),
+      prepare: selected => {
+        if (!('checkAvailability' in selected && selected.checkAvailability)) catalogue.prepare(kind === 'artist' ? 'albums' : 'tracks', selected.id);
+      }, unprepare: () => catalogue.unprepare(),
       browse: selected => {
         // Loading removes the current rows and can clamp scrollY to zero.
         // Capture the position while the selected artist or album is still visible.
@@ -756,8 +815,7 @@ function participant() {
           if (!response) return;
           partialTracks = false;
           if (kind === 'artist') {
-            chosenArtist = selected; chosenAlbum = undefined; releases = releaseFilters(response.albums ?? []); releaseIndex = 0;
-            albumNotices = response.notices ?? []; results = [];
+            chosenArtist = selected; chosenAlbum = undefined; acceptReleases(response); results = [];
           }
           else { chosenAlbum = selected as CatalogueAlbum; results = response.tracks ?? []; trackNotices = response.notices ?? []; }
           return true;
@@ -791,7 +849,23 @@ function participant() {
     releaseBatch = () => { observer.disconnect(); more.onclick = null; };
   }
   if (searchDone && !catalogueBusy && !shown.length) foundNodes.push(v.el('empty-browse', 'p', level === 'artist' ? 'No artists found. Try another search.'
-    : level === 'album' ? 'No albums returned for this artist.' : 'No tracks returned for this album.', 'muted'));
+    : level === 'album' ? releaseQuery ? 'No loaded releases match this filter.' : 'No albums returned for this artist.' : 'No tracks returned for this album.', 'muted'));
+  if (level === 'album' && !catalogueBusy) {
+    for (const [kind, value, label] of [
+      ['more-releases', releaseActions.nextReleases, 'Load older releases'],
+      ['discography', releaseActions.discography, 'Explore MusicBrainz discography'],
+    ] as const) {
+      if (!value) continue;
+      const button = v.el(kind, 'button', label, 'secondary release-more'); button.type = 'button';
+      prop(button, 'disabled', loadingReleases || !realtime || !view.connected);
+      button.onclick = () => void extendReleases(kind, value);
+      foundNodes.push(button);
+    }
+    if (releaseMessage) {
+      const status = v.el('release-status', 'p', releaseMessage, 'muted small');
+      attr(status, 'role', 'status'); foundNodes.push(status);
+    }
+  }
   // Removing a temporary notice above the list would move Play and Add under a finger.
   if (partialTracks && !catalogueBusy) foundNodes.push(v.el('partial-album', 'p', trackNotices.join(' '), 'muted small'));
   for (const id of catalogueRows.keys()) if (!rowIds.has(id)) catalogueRows.delete(id);

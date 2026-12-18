@@ -10,7 +10,7 @@ export { musicAssistantUrl, maToken, isAllowedAddress } from './lan-network.js';
 
 export type ArtworkData = { body: Buffer; contentType: string };
 export type ArtworkSize = 160 | 512 | 1024;
-export const listingCommands = new Set(['music/search', 'music/artists/artist_albums', 'music/albums/album_tracks']);
+export const listingCommands = new Set(['music/search', 'music/artists/artist_albums', 'music/artists/discography', 'music/albums/album_tracks']);
 type Path = '/info' | '/api-docs' | '/api' | `/imageproxy/${string}`;
 
 

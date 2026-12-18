@@ -15,7 +15,7 @@ function fixture() {
 }
 
 test('delayed artist search/browse replies and errors cannot cross catalogue or membership changes', async () => {
-  for (const operation of ['search', 'albums', 'tracks'] as const) {
+  for (const operation of ['search', 'albums', 'tracks', 'more-releases', 'discography'] as const) {
     const f = fixture();
     const pending = operation === 'search' ? f.controller.searchArtists('private query') : f.controller.browse(operation, 'reference');
     f.view = { ...f.view, catalogue: { ...f.view.catalogue!, revision: 'catalogue-b' } };

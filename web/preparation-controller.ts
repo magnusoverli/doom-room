@@ -5,8 +5,8 @@ import { participantEvents } from './participant-events';
 import { storageKey } from './paths';
 
 const prefix = '/api/participant/preparations';
-type Path = 'add' | 'add-album' | 'add-upload' | 'replace-upload' | 'purge-upload' | 'clear' | 'replace' | 'move' | 'remove' | 'restore' | 'review';
-const paths: readonly string[] = ['add', 'add-album', 'add-upload', 'replace-upload', 'purge-upload', 'clear', 'replace', 'move', 'remove', 'restore', 'review'];
+type Path = 'add' | 'add-album' | 'add-upload' | 'replace-upload' | 'purge-upload' | 'clear' | 'replace' | 'use-source' | 'move' | 'remove' | 'restore' | 'review';
+const paths: readonly string[] = ['add', 'add-album', 'add-upload', 'replace-upload', 'purge-upload', 'clear', 'replace', 'use-source', 'move', 'remove', 'restore', 'review'];
 type Edit = { trackId?: string; albumId?: string; trackIds?: string[]; entryId?: string; beforeId?: string | null; uploadId?: string; text?: { title: string; artist: string; album: string } };
 /** One list change waiting for the server's confirmation. */
 type Pending = { ownerId: string; path: Path; body: Edit & { operation: PreparationOperation }; title: string };

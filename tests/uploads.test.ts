@@ -24,8 +24,8 @@ const op = (revision: number) => ({ id: randomUUID(), revision, issuedAt: Date.n
 const status = (expected: number) => (error: unknown) => error instanceof AppError && error.status === expected;
 const cookie = (response: Response) => response.headers.get('set-cookie')!.split(';')[0]!;
 
-async function fixture(t: TestContext, analyze = fixtureUploadAnalysis) {
-  const remote = await startMusicAssistantFixture(); const directory = await mkdtemp('/tmp/opencode/doom-room-uploads-');
+async function fixture(t: TestContext, analyze = fixtureUploadAnalysis, schema: 65 | 133 = 65) {
+  const remote = await startMusicAssistantFixture(0, schema); const directory = await mkdtemp('/tmp/opencode/doom-room-uploads-');
   const server = createServer(); server.listen(0, '0.0.0.0'); await once(server, 'listening');
   const port = (server.address() as AddressInfo).port; const origin = `http://127.0.0.1:${port}`;
   const config = { port, listenHost: '127.0.0.1', guestUrl: origin, dataDir: directory };
@@ -245,8 +245,8 @@ test('uploaded entries preserve privacy, metadata, automatic list persistence an
   for (const view of [await f.json('/api/host/state'), await f.json<PreparationView>(prefix + '/state', undefined, f.second.library)]) assert.ok(!JSON.stringify(view).includes('My exact recording'));
 });
 
-test('uploaded playback verifies a typed exact source before queue writes, supports ranged reads and reveal, and revokes on stop', async t => {
-  const f = await fixture(t); await f.connect(); const added = await f.add();
+for (const schema of [65, 133] as const) test(`schema ${schema}: uploaded playback verifies a typed exact source before queue writes, supports ranged reads and reveal, and revokes on stop`, async t => {
+  const f = await fixture(t, fixtureUploadAnalysis, schema); await f.connect(); const added = await f.add();
   await f.json('/api/host/lossless-settings', { enabled: false, revision: 0 });
   const start = f.remote.calls.length;
   const played = await f.play(added);

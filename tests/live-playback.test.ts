@@ -12,8 +12,8 @@ import { FileStore } from '../src/store.js';
 import { AppError } from '../src/model.js';
 import { operation } from '../src/operation.js';
 
-async function fixture(pollMs = 15) {
-  const remote = await startMusicAssistantFixture(); const dir = await mkdtemp('/tmp/opencode/doom-room-live-');
+async function fixture(pollMs = 15, schema: 65 | 133 = 65) {
+  const remote = await startMusicAssistantFixture(0, schema); const dir = await mkdtemp('/tmp/opencode/doom-room-live-');
   const manager = new IntegrationManager(new IntegrationFileStore(dir)); await manager.init();
   await manager.save(remote.origin, 'fixture-token', 0); await manager.check(manager.view().revision);
   await manager.selectDestination('sonos:room', manager.view().revision);
@@ -71,8 +71,8 @@ test('queue time corrections reconcile promptly while normal progress no longer 
   assert.equal(f.remote.calls.filter(c => c.command === 'players/get').length, before);
 });
 
-test('stream confirmation permits known equivalent mappings and rejects an unverified source without replaying audio', async t => {
-  const f = await fixture(60_000); t.after(f.close);
+for (const schema of [65, 133] as const) test(`schema ${schema}: confirm known equivalent streams and reject an unverified source without replaying audio`, async t => {
+  const f = await fixture(60_000, schema); t.after(f.close);
   f.remote.track.provider_mappings.push({ item_id: 'equivalent-track', provider_domain: 'tidal', available: true });
   const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, f.host().turnId!, null, track.id);
@@ -110,8 +110,8 @@ test('transparent group Play resolves the available equivalent once even after l
   assert.equal(f.remote.queue.current_item!.streamdetails?.provider, 'tidal');
 });
 
-test('configured Play uses six requests and still freshly validates schema, exact recording and queue contents', async t => {
-  const f = await fixture(60_000); t.after(f.close);
+for (const schema of [65, 133] as const) test(`schema ${schema}: configured Play uses six requests and freshly validates schema, exact recording and queue contents`, async t => {
+  const f = await fixture(60_000, schema); t.after(f.close);
   Object.assign(f.remote.queue, { autoplay_enabled: false, repeat_mode: 'off', shuffle_enabled: false });
   const track = await findTrack(f.engine, f.alex, 'fixture');
   f.remote.calls.length = 0; f.remote.requests.length = 0;
@@ -119,8 +119,8 @@ test('configured Play uses six requests and still freshly validates schema, exac
   assert.equal(f.remote.requests.length, 6);
   assert.deepEqual(f.remote.calls.map(c => c.command), ['music/item_by_uri', 'player_queues/get_active_queue', 'player_queues/play_media', 'player_queues/get_active_queue', 'player_queues/items']);
   assert.equal(f.remote.requests.filter(r => r.path === '/info').length, 1);
-  f.remote.info.schema_version = 66;
-  await assert.rejects(f.engine.play(f.alex, f.host().turnId!, f.participant(f.alex).ownPlayback!.id, track.id), /schema 65/);
+  f.remote.info.schema_version = schema + 1;
+  await assert.rejects(f.engine.play(f.alex, f.host().turnId!, f.participant(f.alex).ownPlayback!.id, track.id), /schema 65 or 133/);
   assert.equal(writes(f).filter(c => c.command === 'player_queues/play_media').length, 1);
 });
 
@@ -221,8 +221,8 @@ test('recovery releases a deleted group only after confirming both missing queue
   assert.ok(!f.remote.calls.some(c => c.command === 'player_queues/transfer'));
 });
 
-test('automatic reconnection restores the exact verified song and synchronizes an external pause without writes', async t => {
-  const f = await fixture(60_000); t.after(f.close);
+for (const schema of [65, 133] as const) test(`schema ${schema}: automatic reconnection restores the exact verified song and synchronizes an external pause without writes`, async t => {
+  const f = await fixture(60_000, schema); t.after(f.close);
   const turn = f.host().turnId!; const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, turn, null, track.id);
   const id = f.host().hostPlayback!.id;
@@ -464,8 +464,9 @@ test('an expired queued Play is rejected before resolving or writing to Music As
   assert.equal(writes(f).length, 0); assert.equal(f.adapter.ownsPlayback, false);
 });
 
-test('authenticated queue events reconcile natural completion without waiting for the polling interval', async t => {
-  const f = await fixture(60_000); t.after(f.close);
+for (const schema of [65, 133] as const) test(`schema ${schema}: authenticated queue events reconcile natural completion without waiting for the polling interval`, async t => {
+  const f = await fixture(60_000, schema); t.after(f.close);
+  if (schema === 133) f.remote.track.duration = 180.125;
   await eventually(() => f.remote.eventClients === 1);
   const track = await findTrack(f.engine, f.alex, 'fixture');
   await f.engine.play(f.alex, f.host().turnId!, null, track.id);

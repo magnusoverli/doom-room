@@ -1,4 +1,4 @@
-import type { CatalogueBrowse, View } from '../src/model';
+import type { BrowseKind, CatalogueBrowse, View } from '../src/model';
 import { requestJson } from './request';
 
 /** Private catalogue lifetime excludes turn/speaker changes, but includes membership and credentials. */
@@ -51,7 +51,7 @@ export class CatalogueController {
   /** The pointer left or a scroll took over: the click is not coming. */
   unprepare() { this.early?.controller.abort(); this.early = undefined; }
 
-  browse(kind: 'artists' | 'albums' | 'tracks', value: string, preview?: Preview) {
+  browse(kind: BrowseKind, value: string, preview?: Preview) {
     const early = this.early; this.early = undefined;
     const reuse = early?.key === JSON.stringify([kind, value]) && early.identity === catalogueIdentity(this.getView());
     if (!reuse) early?.controller.abort();

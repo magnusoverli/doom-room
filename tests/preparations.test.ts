@@ -71,6 +71,37 @@ test('equivalent-source descriptors deduplicate across provider additions and st
   assert.deepEqual(await f.manager.selection(f.owner.credential, first.entryId), original);
 });
 
+test('source recovery keeps the current position and prior plays, and cannot overwrite a concurrent source change', async () => {
+  const f = await fixture(); const credential = f.owner.credential;
+  const saved = selected(); assert.equal(saved.source, 'music-assistant');
+  saved.recording.identity = { provider: saved.recording.provider, item_id: saved.recording.itemId,
+    name: saved.metadata.title, version: saved.recording.version, duration: 180, artists: [{ name: saved.metadata.artist }],
+    album: { name: saved.metadata.album }, external_ids: [['isrc', 'USABC1234567']] };
+  const first = await f.manager.add(credential, await f.op(), saved); const playbackId = randomUUID();
+  await f.manager.playHead(credential, first.entryId, first.view.revision, async () => ({ playbackId, value: undefined }));
+  const second = await f.add(2);
+  await f.manager.restore(credential, await f.op(), first.entryId);
+  const third = await f.add(3);
+  const recovered = structuredClone(saved);
+  recovered.recording.provider = recovered.metadata.provider = 'tidal';
+  recovered.recording.uri = 'tidal://track/replacement'; recovered.recording.itemId = 'replacement';
+  let begin!: () => void; let finish!: (selection: SavedSelection) => void;
+  const started = new Promise<void>(resolve => { begin = resolve; });
+  const response = new Promise<SavedSelection>(resolve => { finish = resolve; });
+  const pending = f.manager.recoverCaptured(credential, await f.op(), first.entryId, 'old-proposal', async () => {
+    begin(); return response;
+  });
+  await started;
+  const result = await f.manager.recoverCaptured(credential, await f.op(), first.entryId, 'current-proposal', async () => recovered);
+  assert.deepEqual(result.view.upcoming.map(item => item.id), [second.entryId, first.entryId, third.entryId]);
+  assert.deepEqual(result.view.upcoming[1], { ...third.view.upcoming[1], provider: 'tidal', playCount: 1 });
+  finish(saved);
+  await assert.rejects(pending, status(409));
+  assert.deepEqual(await f.manager.selection(credential, first.entryId), recovered);
+  const state = await f.store.load(result.view.ownerId);
+  assert.deepEqual(state!.entries.find(entry => entry.id === first.entryId)!.playbackIds, [playbackId]);
+});
+
 test('concurrent edits from one view each apply to the current list and never overwrite one another', async () => {
   const f = await fixture(); const operation = await f.op();
   const [one, two] = await Promise.all([f.manager.add(f.owner.credential, operation, selected()),

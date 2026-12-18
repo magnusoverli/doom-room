@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-18
+
+- Support Music Assistant 2.11.0 (API schema 133) alongside schema 65. Keep large album and track lists accessible, show multi-channel speakers as playback destinations, and report Sendspin playback quality in diagnostics.
+- Existing playlists and speaker selections carry over on the same Music Assistant server. If Doom Room connects with a Music Assistant guest account, switch to a non-guest account for playback on MA 2.11.
+- On MA 2.11, playlist edits can replace a buffered upcoming song while the speaker still allows changes. Once locked, the song keeps its place.
+- Find another verified source for a saved recording from **⇄**. Confirm the change to keep the song’s position and history. Shared-list imports also recognize optional ISRC and MusicBrainz recording IDs.
+- Filter and sort an artist’s releases. On MA 2.11, load older Deezer releases and explore MusicBrainz discographies for library artists. Open a MusicBrainz release to check availability.
+
 ## [2.1.23] — 2026-12-15
 
 - Small initials beside songs in your playlist show who else has played them. Hidden songs count when revealed, or when they end or are skipped after at least half has played. Songs that start visible count at halfway. History survives restarts.

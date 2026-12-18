@@ -420,7 +420,8 @@ export class PreparationPanel {
       if (entry.source === 'music-assistant' || entry.source === 'upload') {
         const replace = this.button('⇄', () => this.replacer.open(entry), true, `replace-${entry.id}`);
         replace.classList.add('saved-replace'); replace.setAttribute('aria-label', `Replace ${entry.title}`); replace.setAttribute('aria-haspopup', 'dialog');
-        replace.title = entry.source === 'upload' ? 'Replace with a new audio file' : 'Replace with another song from the album'; controls.append(replace);
+        replace.title = entry.source === 'upload' ? 'Replace with a new audio file' : entry.canFindSource
+          ? 'Find another source or replace with a song from the album' : 'Replace with another song from the album'; controls.append(replace);
       }
       const remove = this.button('✕', () => this.removeSong(entry, remove), true, `remove-${entry.id}`);
       remove.classList.add('saved-remove'); remove.setAttribute('aria-label', `Remove ${entry.title}`); remove.title = 'Remove from playlist';

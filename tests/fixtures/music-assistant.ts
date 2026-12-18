@@ -20,7 +20,7 @@ function readGate(count = 1) {
 }
 
 /** Synthetic Music Assistant only; it never reaches a real speaker or upstream service. */
-export async function startMusicAssistantFixture(port = 0) {
+export async function startMusicAssistantFixture(port = 0, schema: 65 | 133 = 65) {
   const jpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#608040' } }).jpeg({ quality: 95 }).toBuffer();
   const track = { item_id: 'catalogue-result', provider: 'spotify', name: 'Real catalogue fixture', version: 'Original recording', media_type: 'track',
     uri: 'spotify://track/private-fixture-uri', duration: 180, artists: [{ name: 'Fixture artist', image: { type: 'thumb', proxy_id: 'b'.repeat(64) } }], album: { name: 'Fixture album', item_id: 'fixture-album-full', provider: 'spotify', uri: 'spotify://album/fixture-album-full' },
@@ -28,6 +28,7 @@ export async function startMusicAssistantFixture(port = 0) {
   // A second song on the fixture track's album, for replacing.
   const albummate = { ...track, item_id: 'catalogue-result-2', name: 'Second fixture song', uri: 'spotify://track/private-fixture-2', duration: 200,
     provider_mappings: [{ item_id: 'catalogue-result-2', provider_domain: 'spotify', available: true }] };
+  let alternative: typeof track | undefined;
   const artist = { item_id: 'artist-1', provider: 'spotify', name: 'Fixture artist', uri: 'spotify://artist/private-fixture-artist', metadata: { images: [{ type: 'thumb', proxy_id: 'b'.repeat(64) }] } };
   const album = { item_id: 'album-1', provider: 'spotify', name: 'Fixture album', uri: 'spotify://album/private-fixture-album', year: 2025, version: 'Original album', artists: [{ name: artist.name }], metadata: { images: [{ type: 'thumb', proxy_id: 'a'.repeat(64) }] } };
   const artistIdentity = [['musicbrainz_artistid', '11111111-1111-4111-8111-111111111111']];
@@ -45,13 +46,17 @@ export async function startMusicAssistantFixture(port = 0) {
   let metadataArtistName = 'Metallica';
   let itemNumber = 0;
   const primaryQueue = { queue_id: 'fixture-queue', available: true, active: true, items: 0, state: 'idle', ended: false,
-    current_index: 0, index_in_buffer: 0,
+    current_index: 0, index_in_buffer: 0, last_locked_index: schema === 133 ? 0 : undefined,
     repeat_mode: 'all', autoplay_enabled: true, shuffle_enabled: true, is_dynamic: false, elapsed_time: 0, elapsed_time_last_updated: Date.now() / 1000, resume_pos: 0, current_item: null as null | { queue_item_id: string; media_item: Omit<typeof track, 'album'> & { album: { name: string } }; streamdetails?: { provider: string; item_id: string; audio_format?: Record<string, unknown> | null } }, next_item: null as unknown };
   const history: NonNullable<typeof primaryQueue.current_item>[] = [];
   let commitOnDelete = false;
   const primaryPlayer = { player_id: 'sonos:room', available: true, type: 'player', supported_features: ['volume_set'], volume_control: 'native', volume_level: 30, group_volume: 40, group_members: [] as string[],
     playback_state: 'idle', active_source: null as string | null, active_group: null as string | null, synced_to: null as string | null };
-  let speakers = [{ player_id: 'sonos:room', name: 'Living room', available: true }, { player_id: 'sonos:bedroom', name: 'Bedroom', available: true }, { player_id: 'sonos:offline', name: 'Offline room', available: false }];
+  let speakers: { player_id: string; name: string; available: boolean; type?: string }[] = [
+    { player_id: 'sonos:room', name: 'Living room', available: true, type: 'player' },
+    { player_id: 'sonos:bedroom', name: 'Bedroom', available: true, type: 'player' },
+    { player_id: 'sonos:offline', name: 'Offline room', available: false, type: 'player' },
+  ];
   // Opt-in multi-queue model for handoff tests; legacy fixtures retain their single queue.
   let transfers = false;
   const queues = new Map<string, typeof primaryQueue>([[primaryQueue.queue_id, primaryQueue]]);
@@ -62,7 +67,7 @@ export async function startMusicAssistantFixture(port = 0) {
     const queue: typeof primaryQueue = { ...structuredClone(primaryQueue), queue_id: id, current_item: null, items: 0, active: false, state: 'idle', elapsed_time: 0, resume_pos: 0, next_item: null, ended: false };
     const player: typeof primaryPlayer = { ...structuredClone(primaryPlayer), player_id: id, type, playback_state: 'idle', active_source: null, active_group: null, synced_to: null, volume_level: 55 };
     queues.set(id, queue); players.set(id, player);
-    if (!speakers.some(p => p.player_id === id)) speakers.push({ player_id: id, name, available: true });
+    if (!speakers.some(p => p.player_id === id)) speakers.push({ player_id: id, name, available: true, type });
     return { queue, player };
   };
   function activeQueue(id: string, visited = new Set<string>()): typeof primaryQueue | undefined {
@@ -80,7 +85,7 @@ export async function startMusicAssistantFixture(port = 0) {
   let albumGate: { provider: string; gate: ReturnType<typeof readGate> } | undefined;
   let volumeClamp: number | undefined;
   const calls: { command: string; args: Record<string, unknown> }[] = [];
-  const info = { server_id: randomUUID(), onboard_done: true, server_version: '2.fixture', schema_version: 65, min_supported_schema_version: 28 };
+  const info = { server_id: randomUUID(), onboard_done: true, server_version: schema === 133 ? '2.11.0' : '2.fixture', schema_version: Number(schema), min_supported_schema_version: 28 };
   const appToken = `fixture.${Buffer.from(JSON.stringify({ jti: 'fixture-app-token', exp: Math.floor(Date.now() / 1000) + 86400 * 365 })).toString('base64url')}.signature`;
   const authorizations = ['Bearer browser-test-token', 'Bearer fixture-token', 'Bearer browser-login-session', `Bearer ${appToken}`];
   let failed = false;
@@ -213,7 +218,9 @@ export async function startMusicAssistantFixture(port = 0) {
         uploads.set(args.uri, uploaded); result = uploaded;
       } catch { res.statusCode = 400; res.end(`PRIVATE unreachable source ${url}`); return; }
     }
-    else if (command === 'music/item_by_uri') result = [...multiTracks, albummate, ...extraTracks].find(t => t.uri === args.uri) ?? track;
+    else if (command === 'music/tracks/get_by_external_id') result = alternative ?? null;
+    else if (command === 'music/item_by_uri') result = alternative?.uri === args.uri ? alternative
+      : [...multiTracks, albummate, ...extraTracks].find(t => t.uri === args.uri) ?? track;
     else if (command === 'player_queues/get_active_queue') result = transfers ? activeQueue(args.player_id) ?? null : queue;
     else if (command === 'player_queues/get') result = queues.get(args.queue_id) ?? null;
     else if (command === 'player_queues/transfer' && transfers) {
@@ -239,9 +246,16 @@ export async function startMusicAssistantFixture(port = 0) {
       ? [...history, queue.current_item, queue.next_item].filter(Boolean).slice(args.offset, args.offset + args.limit) : [];
     else if (command === 'player_queues/delete_item') {
       const item = queue.next_item as typeof queue.current_item;
-      if (commitOnDelete) { commitOnDelete = false; queue.index_in_buffer = queue.current_index + 1; }
-      if (item && item.queue_item_id === args.item_id_or_index && queue.index_in_buffer <= queue.current_index) {
+      if (commitOnDelete) {
+        commitOnDelete = false; queue.index_in_buffer = queue.current_index + 1;
+        if (info.schema_version === 133) queue.last_locked_index = queue.index_in_buffer;
+      }
+      if (info.schema_version === 133 && queue.last_locked_index !== undefined && queue.last_locked_index > queue.current_index) {
+        res.statusCode = 400; res.end('Locked queue item'); return;
+      }
+      if (item && item.queue_item_id === args.item_id_or_index && (queue.last_locked_index ?? queue.index_in_buffer) <= queue.current_index) {
         queue.items--; queue.next_item = null;
+        queue.index_in_buffer = queue.current_index;
       }
     }
     else if (command === 'player_queues/autoplay') queue.autoplay_enabled = args.autoplay_enabled;
@@ -266,6 +280,7 @@ export async function startMusicAssistantFixture(port = 0) {
         queue.items++; queue.next_item = item;
       } else {
         history.length = 0; queue.current_index = queue.index_in_buffer = 0;
+        if (info.schema_version === 133) queue.last_locked_index = 0;
         queue.items = 1; queue.current_item = item;
         queue.state = 'playing'; queue.active = true; queue.ended = false; queue.next_item = null;
         player.playback_state = 'playing'; player.active_source = queue.queue_id;
@@ -302,6 +317,12 @@ export async function startMusicAssistantFixture(port = 0) {
   server.on('connection', () => { connections++; });
   server.listen(port, '127.0.0.1'); await once(server, 'listening');
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls, info, queue: primaryQueue, track, player: primaryPlayer, imageCalls,
+    offerAlternative() {
+      Object.assign(track, { external_ids: [['isrc', 'USABC1234567']] });
+      alternative = { ...structuredClone(track), provider: 'tidal', item_id: 'replacement-private', uri: 'tidal://track/replacement-private',
+        provider_mappings: [{ item_id: 'replacement-private', provider_domain: 'tidal', available: true }] };
+      return alternative;
+    },
     enableBothSources() { for (const song of multiTracks) song.provider_mappings[0]!.available = true; },
     bufferBeforeDelete() { commitOnDelete = true; },
     transition() {
@@ -309,10 +330,11 @@ export async function startMusicAssistantFixture(port = 0) {
       history.push(primaryQueue.current_item);
       primaryQueue.current_item = primaryQueue.next_item as typeof primaryQueue.current_item;
       primaryQueue.index_in_buffer = ++primaryQueue.current_index;
+      if (info.schema_version === 133) primaryQueue.last_locked_index = primaryQueue.current_index;
       primaryQueue.next_item = null; primaryQueue.elapsed_time = 0; primaryQueue.elapsed_time_last_updated = Date.now() / 1000;
       notify();
     },
-    enableTransfers() { transfers = true; info.server_version = '2.10.9'; return addTransferSpeaker('sonos:bedroom', 'Bedroom'); },
+    enableTransfers() { transfers = true; if (info.schema_version === 65) info.server_version = '2.10.9'; return addTransferSpeaker('sonos:bedroom', 'Bedroom'); },
     removeTransferQueue(id: string) { queues.delete(id); },
     addTransferSpeaker, transferOutcome(value: typeof transferOutcome) { transferOutcome = value; },
     holdNextTransfer() {
