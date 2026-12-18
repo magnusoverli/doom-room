@@ -1,7 +1,7 @@
 import type { OnlineView } from '../src/online-access';
 import { el } from './dom';
 import { inIngress } from './paths';
-import { requestJson } from './request';
+import { requestJson, RequestError } from './request';
 import { ViewNodes, children, prop, attr } from './view-nodes';
 
 export function onlineConnection(network: NonNullable<OnlineView['network']>) {
@@ -17,46 +17,79 @@ export class OnlinePanel {
   private error = '';
   private notice = '';
   private busy = false;
-  private generation = 0;
+  private active = false;
+  private read?: AbortController;
   private timer?: ReturnType<typeof setTimeout>;
   constructor(private signal: AbortSignal) {
     this.element.setAttribute('aria-label', 'Online invitations');
-    signal.addEventListener('abort', () => clearTimeout(this.timer), { once: true });
-    this.render(); if (inIngress()) void this.refresh();
+    signal.addEventListener('abort', () => this.setActive(false), { once: true });
+    this.render();
+  }
+  setActive(active: boolean) {
+    if (this.active === active || (active && (this.signal.aborted || !inIngress()))) return;
+    this.active = active;
+    if (!active) { this.stopRefresh(); return; }
+    if (!this.busy) {
+      this.view = undefined; this.error = ''; this.notice = ''; this.render();
+      void this.refresh();
+    }
+  }
+  private stopRefresh() {
+    clearTimeout(this.timer);
+    this.read?.abort(); this.read = undefined;
   }
   private async refresh() {
-    const generation = this.generation;
+    if (!this.active || this.signal.aborted || this.busy || this.read) return;
+    clearTimeout(this.timer);
+    const read = this.read = new AbortController();
+    if (this.error) this.render();
     try {
-      const view = await requestJson<OnlineView>('/api/host/online', undefined, 12_000, this.signal);
-      if (generation === this.generation && !this.busy) { this.view = view; this.error = ''; }
-    }
-    catch { if (!this.signal.aborted && generation === this.generation && !this.busy) this.error = 'Online status could not be refreshed. Check your connection to Home Assistant.'; }
-    finally {
-      // Follow sign-in and approval closely, so the next step appears as soon as one is done.
-      const settingUp = Boolean(this.view?.enabled) && this.view?.status !== 'ready';
-      if (!this.signal.aborted) { this.render(); this.poll(settingUp ? 1500 : 5000); }
+      const view = await requestJson<OnlineView>('/api/host/online', undefined, 12_000, read.signal);
+      if (!read.signal.aborted) { this.view = view; this.error = ''; }
+    } catch (error) {
+      if (read.signal.aborted) return;
+      this.view = undefined; this.notice = '';
+      this.error = error instanceof RequestError && [401, 403].includes(error.status)
+        ? 'Home Assistant denied access. Reopen Doom Room from Home Assistant.'
+        : 'Could not refresh online invitations. Close any extra Doom Room tabs and retry, or reopen Doom Room from Home Assistant.';
+    } finally {
+      if (!read.signal.aborted) {
+        this.read = undefined;
+        // Follow sign-in and approval closely, so the next step appears as soon as one is done.
+        const settingUp = this.view?.enabled && this.view.status !== 'ready';
+        this.render(); this.poll(settingUp ? 1500 : 5000);
+      }
     }
   }
-  private poll(delay: number) { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh(); }, delay); }
+  private poll(delay: number) { if (this.active) this.timer = setTimeout(() => { void this.refresh(); }, delay); }
   private async change(action: 'enable' | 'disable') {
-    if (this.busy || !this.view) return;
+    if (!this.active || this.busy || this.error || !this.view) return;
     if (action === 'disable' && !confirm('Turn off online invitations? Online guests will be disconnected. Local access and speaker playback will continue.')) return;
-    this.generation++; this.busy = true; this.error = ''; this.notice = ''; this.render();
+    this.stopRefresh(); this.busy = true; this.error = ''; this.notice = ''; this.render();
     try { this.view = await requestJson<OnlineView>('/api/host/online', { action, revision: this.view.revision }, 15_000, this.signal); }
-    catch (error) { if (!this.signal.aborted) this.error = error instanceof Error ? error.message : 'The change was not confirmed. Refresh before trying again.'; }
+    catch (error) {
+      // An uncertain write can have succeeded. Only a fresh read may offer another change.
+      this.view = undefined;
+      this.error = error instanceof RequestError ? error.message : 'The change was not confirmed. Check the status before trying again.';
+    }
     finally { this.busy = false; if (!this.signal.aborted) { this.render(); this.poll(1000); } }
   }
   private render() {
     const v = this.nodes;
     const content: Node[] = [v.el('title', 'h2', 'Online invitations'), v.el('intro', 'p', 'When enabled, anyone with the public address can see the room, view participant names and join. Guests can bookmark the link or scan the QR code on any network.', 'muted')];
     if (!inIngress()) { content.push(v.el('ha', 'p', 'Open Doom Room from Home Assistant to enable and manage online invitations.')); children(this.element, ...content); return; }
-    if (this.error) { const error = v.el('error', 'p', this.error, 'error'); attr(error, 'role', 'alert'); content.push(error); }
+    if (this.error) {
+      const error = v.el('error', 'p', this.error, 'error'); attr(error, 'role', 'alert'); content.push(error);
+      const retry = v.el('retry', 'button', this.read ? 'Checking…' : 'Retry status', 'secondary');
+      prop(retry, 'type', 'button'); prop(retry, 'disabled', Boolean(this.read));
+      retry.onclick = () => void this.refresh(); content.push(retry);
+    }
     const view = this.view;
-    if (!view) content.push(v.el('loading', 'p', 'Loading online settings…'));
-    else {
+    if (!view && !this.error) content.push(v.el('loading', 'p', 'Loading online settings…'));
+    if (view) {
       const status = v.el('status', 'p', view.message); attr(status, 'role', 'status'); content.push(status);
       const button = (id: string, label: string, action: 'enable' | 'disable') => {
-        const node = v.el(id, 'button', this.busy ? 'Saving…' : label, action === 'enable' ? '' : 'secondary'); prop(node, 'type', 'button'); prop(node, 'disabled', this.busy || !view.available || Boolean(this.error)); node.onclick = () => { void this.change(action); }; return node;
+        const node = v.el(id, 'button', this.busy ? 'Saving…' : label, action === 'enable' ? '' : 'secondary'); prop(node, 'type', 'button'); prop(node, 'disabled', this.busy || !view.available); node.onclick = () => { void this.change(action); }; return node;
       };
       if (!view.available) content.push(v.el('unavailable', 'p', 'The connector is included in the Home Assistant app image. Update the app if this installation is missing it.', 'muted'));
       else if (!view.enabled) {
@@ -68,7 +101,7 @@ export class OnlinePanel {
           attr(approval, 'href', view.approvalUrl); prop(approval, 'target', '_blank'); prop(approval, 'rel', 'noopener noreferrer'); content.push(approval);
           content.push(v.el('return', 'p', 'Complete the Tailscale page, then return here. This screen updates automatically.', 'muted small'));
         }
-        if (view.joinUrl && !this.error) {
+        if (view.joinUrl) {
           const label = v.el('link-label', 'label', 'Invitation link'); prop(label, 'htmlFor', 'online-invitation');
           const input = v.el('link-value', 'input'); prop(input, 'id', 'online-invitation'); prop(input, 'readOnly', true); prop(input, 'value', view.joinUrl); input.onclick = () => input.select();
           const copy = v.el('copy', 'button', 'Copy invitation', 'secondary'); prop(copy, 'type', 'button');

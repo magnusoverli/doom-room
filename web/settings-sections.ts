@@ -11,7 +11,7 @@ export const settingsSections = [
 export type SettingsSection = typeof settingsSections[number]['id'];
 const fromHash = () => settingsSections.find(section => `#${section.id}` === location.hash)?.id;
 
-/** Section navigation changes visibility, never remounting forms or their live controllers. */
+/** Keep form drafts mounted, but release section-specific network connections while hidden. */
 export class SettingsSections {
   readonly element = el('div', undefined, 'settings-layout');
   private navigation = el('nav', undefined, 'settings-navigation');
@@ -21,7 +21,7 @@ export class SettingsSections {
   private defaultSection: SettingsSection = 'music-assistant';
   private chosen = Boolean(fromHash());
   private initialized = false;
-  constructor(signal: AbortSignal) {
+  constructor(signal: AbortSignal, private visible: (section: SettingsSection | undefined) => void) {
     this.navigation.setAttribute('aria-label', 'Settings sections');
     this.element.append(this.navigation, this.content);
     for (const section of settingsSections) {
@@ -42,8 +42,10 @@ export class SettingsSections {
     }
     const restore = () => { this.selected = fromHash() ?? this.defaultSection; this.chosen = true; this.render(); };
     window.addEventListener('popstate', restore, { signal }); window.addEventListener('hashchange', restore, { signal });
+    document.addEventListener('visibilitychange', () => this.notify(), { signal });
     this.render();
   }
+  private notify() { this.visible(document.hidden ? undefined : this.selected); }
   initialize(configured: boolean, authorizationReturn = false) {
     if (this.initialized) return; this.initialized = true;
     this.defaultSection = configured && !authorizationReturn ? 'playback' : 'music-assistant';
@@ -67,5 +69,6 @@ export class SettingsSections {
       prop(region, 'hidden', !active);
     }
     if (hiddenFocus) this.nodes.el(`nav-${this.selected}`, 'a').focus({ preventScroll: true });
+    this.notify();
   }
 }

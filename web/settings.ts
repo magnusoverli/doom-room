@@ -24,7 +24,6 @@ const signInNotices = { cancelled: 'Sign-in cancelled. Your saved connection was
 export async function mountSettings(container: HTMLElement, signal: AbortSignal) {
   const main = pageFrame('workspace', 'settings-page'); container.append(main);
   const nodes = new ViewNodes();
-  const sections = new SettingsSections(signal);
   const onlineInvitations = new OnlinePanel(signal);
   const secretPlayback = new PlaybackSettingsPanel(signal, secretPlaybackSetting);
   const playbackSettings = new PlaybackSettingsPanel(signal, autoRevealSetting);
@@ -32,7 +31,13 @@ export async function mountSettings(container: HTMLElement, signal: AbortSignal)
   const autoplaySettings = new AutoplaySettingsPanel(signal);
   secretPlayback.onValue = enabled => playbackSettings.setActive(enabled);
   void secretPlayback.load(); void playbackSettings.load(); void autoplaySettings.load(); void lossless.load();
-  const userPins = new UserSettingsPanel(signal); void userPins.load();
+  const userPins = new UserSettingsPanel(signal);
+  // MA sign-in returns to a second Settings tab. Three permanent event streams
+  // per tab exhaust the usual six HTTP/1.1 connections to Home Assistant.
+  const sections = new SettingsSections(signal, section => {
+    userPins.setActive(section === 'users');
+    onlineInvitations.setActive(section === 'access');
+  });
   const appearance = new AppearancePanel(signal);
   const background = new BackgroundSettingsPanel(signal);
   const visualizer = new VisualizerSettingsPanel(signal);

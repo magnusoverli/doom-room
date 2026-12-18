@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.2.1] — 2026-12-18
+
+- Fix online invitation setup getting stuck after Music Assistant sign-in left two Settings tabs open. Hidden Users panels now release their live connection. **Retry status** checks the current invitation setting without repeating a change.
+
 ## [2.2.0] — 2026-12-18
 
 - Support Music Assistant 2.11.0 (API schema 133) alongside schema 65. Keep large album and track lists accessible, show multi-channel speakers as playback destinations, and report Sendspin playback quality in diagnostics.

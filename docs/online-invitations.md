@@ -36,6 +36,7 @@ Bookmark the guest address or `/join` to return at any time. There is no invitat
 
 | Situation | What to do |
 | --- | --- |
+| Settings cannot refresh online invitations | Close extra Doom Room tabs, including the Music Assistant sign-in tab after connecting. Select **Retry status**. If Home Assistant denies access, reopen Doom Room from Home Assistant. |
 | Sign-in or approval requested | Complete the linked Tailscale page, then return. Settings updates automatically. |
 | Waiting for the public address to answer | Normal for a new address: its public DNS name and HTTPS certificate can take a few minutes. If it lasts longer than ten minutes, it is reported as not reachable. |
 | Public reachability not confirmed | Check internet access, captive portals, Tailscale approval, DNS, and outbound HTTPS. The app retries automatically. |

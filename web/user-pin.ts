@@ -41,16 +41,23 @@ export class UserSettingsPanel {
   private message = '';
   private failed = false;
   private picture: UserPictureEditor;
+  private stopWatching?: () => void;
   constructor(private signal: AbortSignal) {
     this.picture = new UserPictureEditor(true, signal);
     this.element.setAttribute('aria-labelledby', 'settings-users-title');
     this.render();
-    window.addEventListener('focus', () => { if (!this.busy) void this.load(); }, { signal });
-    window.addEventListener('online', () => { if (!this.busy) void this.load(); }, { signal });
+    const refresh = () => { if (this.stopWatching && !this.busy) void this.load(); };
+    window.addEventListener('focus', refresh, { signal });
+    window.addEventListener('online', refresh, { signal });
     window.addEventListener('offline', () => this.render(), { signal });
-    watchUserDirectory(true, signal, directory => {
+  }
+  setActive(active: boolean) {
+    if (!active) { this.stopWatching?.(); this.stopWatching = undefined; return; }
+    if (this.stopWatching || this.signal.aborted) return;
+    this.stopWatching = watchUserDirectory(true, this.signal, directory => {
       this.loadSequence++; this.directory = directory; this.render();
     });
+    if (!this.busy) void this.load();
   }
   async load() {
     if (this.loading || this.signal.aborted) return;
